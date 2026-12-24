@@ -76,7 +76,7 @@ The API stores the source by SHA-256. The worker checks it again, mounts it read
 
 ### Watch in Minecraft
 
-For a permanent Java address, see [Deploy the Minecraft lobby](deploy/LOBBY.md). Administrators can list open competitions there and launch them with named spectators on Batch. Join the lobby shown under **Watch**, then use `/trigger schedule` or `/trigger watch`. The following private connection instructions apply to unlisted events.
+For a permanent Java address, see [Deploy the Minecraft lobby](deploy/LOBBY.md). Administrators can list open competitions there and launch them with named spectators on Batch. Join the lobby shown under **Arena**, then use `/trigger schedule` or `/trigger watch`. The following private connection instructions apply to unlisted events.
 
 On your own Linux worker set DM_SPECTATORS to a comma-separated list of Minecraft Java account names in .env. Reserve Red and Blue for the agents. Optional settings are DM_SPECTATOR_PORT=25565 and DM_JOIN_SECONDS=30 (0 to 120). Restart the worker. Only finals use the named port and online authentication. Players join in spectator mode, start above the arena and are excluded from observations. Each fixture starts a fresh server. Reconnect for the next match.
 

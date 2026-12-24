@@ -20,7 +20,7 @@ bash deploy/lobby.sh status
 
 Use comma-separated Java names without spaces. An empty setting fails closed. Only choose `LOBBY_NAMES='*'` if every authenticated player should enter the plaza. The match still requires named accounts. The default source range is all IPv4 addresses. A smaller `e2-medium` is available for light use. The VM has a 2 GB Java heap and 24 lobby slots. Switching machine size on an existing instance requires a separate resize while stopped.
 
-The public address appears in **Watch** after startup. The deployment uses the same image digest as the deployed dashboard. Dashboard releases and new jobs follow pushes to main. An existing lobby stays on its pinned version until the next apply so a dashboard release cannot interrupt a match.
+The public address appears in **Arena** after startup. The deployment uses the same image digest as the deployed dashboard. Dashboard releases and new jobs follow pushes to main. An existing lobby stays on its pinned version until the next apply so a dashboard release cannot interrupt a match.
 
 ## Test a competition
 

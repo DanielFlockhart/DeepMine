@@ -53,6 +53,7 @@ ENV
 cat >/etc/systemd/system/deepmine-lobby.service <<UNIT
 [Unit]
 Description=DeepMine Java lobby
+ConditionPathExists=/run/deepmine-lobby-configured
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
@@ -66,6 +67,8 @@ ExecStop=/usr/bin/docker stop -t 90 deepmine-lobby
 [Install]
 WantedBy=multi-user.target
 UNIT
+# A reboot must use this boot's allowlist before systemd can start the listener.
+touch /run/deepmine-lobby-configured
 systemctl daemon-reload
 systemctl enable deepmine-lobby
 systemctl restart deepmine-lobby

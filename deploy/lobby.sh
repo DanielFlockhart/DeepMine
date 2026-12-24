@@ -88,6 +88,10 @@ if compute instances describe "$name" --zone="$zone" >/dev/null 2>&1; then
   if [[ $(vm status) != TERMINATED ]]; then
     compute instances stop "$name" --zone="$zone"
   fi
+  # Apply any tighter client restrictions before restarting an existing listener.
+  if compute firewall-rules describe "$name-players" >/dev/null 2>&1; then
+    firewall "$name-players" --source-ranges="$clients" --target-service-accounts="$account" --allow=tcp:25565,tcp:25566
+  fi
   compute instances add-metadata "$name" --zone="$zone" --metadata="$metadata" --metadata-from-file=startup-script=lobby-startup.sh
   compute instances start "$name" --zone="$zone"
 else
