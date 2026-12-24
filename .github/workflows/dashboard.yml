@@ -64,7 +64,7 @@ jobs:
           service_account: deepmine-deploy@${{ env.PROJECT }}.iam.gserviceaccount.com
       - uses: google-github-actions/setup-gcloud@v3
         if: env.DEPLOY == 'true'
-      - name: Publish the tested image
+      - name: Deploy the tested image to Cloud Run
         if: env.DEPLOY == 'true'
         run: |
           registry="$REGION-docker.pkg.dev"
@@ -72,3 +72,27 @@ jobs:
           gcloud auth configure-docker "$registry" --quiet
           docker tag deepmine-dashboard "$image"
           docker push "$image"
+          gcloud run services update deepmine --image="$image" --project="$PROJECT" --region="$REGION" --quiet
+          url=$(gcloud run services describe deepmine --region="$REGION" --project="$PROJECT" --format='value(status.url)')
+          curl -fsS --retry 3 "$url/api/tour" -o /dev/null
+          mkdir -p web/public-build
+          docker run --rm --network none -v "$PWD/web/public-build:/export" deepmine-dashboard cp -r /app/public/. /export/
+      - uses: google-github-actions/auth@v3
+        id: hosting
+        if: env.DEPLOY == 'true'
+        with:
+          project_id: deepmine-67959
+          workload_identity_provider: projects/888937044640/locations/global/workloadIdentityPools/deepmine-ci/providers/github
+          service_account: deepmine-hosting@deepmine-67959.iam.gserviceaccount.com
+          create_credentials_file: false
+          token_format: access_token
+      - name: Update Firebase Hosting and verify API forwarding
+        if: env.DEPLOY == 'true'
+        env:
+          HOSTING_TOKEN: ${{ steps.hosting.outputs.access_token }}
+        run: |
+          node deploy/publish.mjs
+          url="https://$PROJECT.web.app"
+          curl -fsS --retry 3 "$url/" -o /dev/null
+          curl -fsS --retry 3 "$url/api/tour" -o /dev/null
+          echo "Dashboard deployed to $url" >> "$GITHUB_STEP_SUMMARY"

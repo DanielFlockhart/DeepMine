@@ -1,4 +1,4 @@
-// Publish through the Hosting REST API with only firebasehosting.sites.update.
+// Publish the same static files as the tested Cloud Run image.
 // https://firebase.google.com/docs/hosting/api-deploy
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
@@ -10,14 +10,14 @@ const config = JSON.parse(readFileSync("firebase.json")).hosting;
 const files = {};
 const blobs = new Map();
 for (const name of readdirSync(config.public)) {
-  if (!/^(index\.html|standalone\.(js|css)|state\.json|(preview|replay)-\d+\.json)$/.test(name))
+  if (!/^(index\.html|standalone\.(js|css))$/.test(name))
     throw Error("Unexpected file in public directory: " + name);
   const bytes = gzipSync(readFileSync(config.public + "/" + name), { level: 9 });
   const hash = createHash("sha256").update(bytes).digest("hex");
   blobs.set(hash, bytes);
   files["/" + name] = hash;
 }
-for (const path of ["/index.html", "/standalone.js", "/standalone.css", "/state.json", "/replay-0.json"])
+for (const path of ["/index.html", "/standalone.js", "/standalone.css"])
   if (!files[path]) throw Error("Missing " + path);
 
 async function request(url, data, method = "POST") {
@@ -39,7 +39,8 @@ const headers = config.headers.map(({ source, headers }) => ({
   glob: source,
   headers: Object.fromEntries(headers.map(({ key, value }) => [key, value])),
 }));
-const version = await request(base + site + "/versions", { config: { headers } });
+const rewrites = config.rewrites.map(({ source, run }) => ({ glob: source, run }));
+const version = await request(base + site + "/versions", { config: { headers, rewrites } });
 const upload = await request(base + version.name + ":populateFiles", { files });
 for (const hash of upload.uploadRequiredHashes || []) {
   if (!upload.uploadUrl.startsWith("https://upload-firebasehosting.googleapis.com/") || !blobs.has(hash))

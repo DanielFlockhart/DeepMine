@@ -2,7 +2,7 @@
 
 A private competition console for independently trained Minecraft Java PvP agents. Create a cup, choose kits and terrain, register immutable Docker images, run sequential training jobs, then watch mirrored duels and compare scores.
 
-**Status** — development preview for trusted entrants. The dashboard includes a read-only, synthetic tour. Real matches require a separately configured worker. Validate the pinned game and hardware on your competition host before relying on results. GPU finals are gated because Docker pause alone cannot guarantee exclusive CUDA execution.
+**Status** â€” development preview for trusted entrants. The dashboard includes a read-only, synthetic tour. Real matches require a separately configured worker. Validate the pinned game and hardware on your competition host before relying on results. GPU finals are gated because Docker pause alone cannot guarantee exclusive CUDA execution.
 
 ## Run the console
 
@@ -12,33 +12,25 @@ Install Python 3.13 with uv, Node 24 with npm, and OpenSSL. From the repository 
 ./run.sh
 ```
 
-Open [localhost:8000](http://localhost:8000). Choose **Explore demo** for a sample tournament, or use the random `DM_ADMIN_CODE` in the generated local `.env` to create the first administrator. Choose a username and a password of at least ten characters. Subsequent logins leave the code blank. **Settings → Create invitation** generates a single-use code. Give each competitor their own account. The admin can enter too.
+Open [localhost:8000](http://localhost:8000). Choose **Explore demo** for a sample tournament, or use the random `DM_ADMIN_CODE` in the generated local `.env` to create the first administrator. Choose a username and a password of at least ten characters. Subsequent logins leave the code blank. **Settings â†’ Create invitation** generates a single-use code. Give each competitor their own account. The admin can enter too.
 
 The local console uses SQLite. The React and Three.js client can also run in Next.js development mode with `cd web && npm run dev` against the API on port 8000. The standalone production bundle is served directly by FastAPI. The WebSocket feed falls back to polling. API schemas are at `/docs`.
 
-### Firebase Hosting tour
+### Hosted dashboard
 
-The [public dashboard](https://deepmine-67959.web.app) opens the synthetic tournament directly. It includes the preset maps and replays. This static deployment has no sign-in form and cannot read or write competition data. The bundled API and local console still support accounts.
+[Open DeepMine](https://deepmine-67959.web.app). Firebase Hosting serves the web client and forwards `/api/**` to the DeepMine Cloud Run service in London. Firestore stores the competition state. Only the API can read it through its Google identity. The hosted database is separate from local accounts, recordings and workers. **Explore demo** opens the synthetic tournament without signing in.
 
-The Dashboard workflow builds the Docker image and runs the test suite on pull requests and pushes to `main`. On this repository, with both Cloud Run project variables unset, a successful push to `main` publishes the sample dashboard through Firebase Hosting. The publisher uses GitHub OIDC and a dedicated account whose only project permission is `firebasehosting.sites.update`. The export reads the bundled client and generated fixtures only. Firestore rules deny all direct client access.
+For the first administrator, open [deepmine-admin in Secret Manager](https://console.cloud.google.com/security/secret-manager/secret/deepmine-admin/versions?project=deepmine-67959) and view version 1 privately. Choose a username and a new password, then enter the value as the setup code. The code works only before the first account exists. Subsequent accounts need invitations. Keep the pinned secret enabled because Cloud Run reads it on startup.
 
-### Host the dashboard on Google Cloud
+**Deployments**
 
-Cloud Run serves the bundled dashboard and API from the same HTTPS URL. Firestore stores the competition state. The public demo remains available, and personal data requires sign-in. The hosted service starts with an empty database. Local accounts, recordings and the Minecraft worker stay on your machine.
+The [Dashboard workflow](https://github.com/DanielFlockhart/DeepMine/actions/workflows/dashboard.yml) tests the production image and runs Firestore emulator checks. Pull requests run checks only. Successful pushes to `main` update Cloud Run, then publish the client from that same image and verify the API through Firebase Hosting. Revert the commit on `main` to roll back both. Database changes persist across deployments.
 
-**First deployment**
+GitHub authenticates with short-lived credentials restricted to this repository, workflow and branch. The deployment and Hosting accounts are separate from the runtime account. The service scales to zero when idle. Old dashboard images expire after one day except for the latest two. Firebase Hosting forwards the `__session` cookie. Never use Firebase test-mode rules with real accounts.
 
-1. Use a dedicated, billing-enabled Google Cloud or Firebase project. The setup creates a Firestore Native database if the default database is missing. Keep direct client access denied. Never use Firebase test-mode rules with real accounts. The backend reads and writes through its service account. Set a budget alert before deploying. Google charges for usage above its free allowances.
-2. In [Cloud Shell](https://shell.cloud.google.com/), check out the reviewed `main` branch of `DanielFlockhart/DeepMine` and run the following from the repository root. The optional region defaults to London. Use the database region if a default database already exists.
+**Other projects**
 
-   ```sh
-   bash deploy/setup.sh YOUR_PROJECT_ID europe-west2
-   ```
-
-   The [setup script](deploy/setup.sh) enables APIs, grants permissions to separate runtime and deployment identities, creates a fresh bootstrap secret, builds and tests the image, then publishes a public Cloud Run service. It applies a [cleanup policy](deploy/cleanup.json) to the dedicated `deepmine` Artifact Registry repository. This keeps the two most recent dashboard images and expires older ones after a day.
-3. Open the printed URL. In [Secret Manager](https://console.cloud.google.com/security/secret-manager), view version 1 of `deepmine-admin`. Use it as the first sign-in code. Keep the secret in Google Cloud. The service reads this pinned version on startup. The code only creates the first administrator.
-4. Add the printed `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER` and `GCP_REGION` as [GitHub Actions repository variables](https://github.com/DanielFlockhart/DeepMine/settings/variables/actions). No service account key is required. The identity provider trusts the numeric repository and owner IDs for this repository and the Dashboard workflow on `main`. Forks must set up their own trust.
-5. Run [Dashboard](https://github.com/DanielFlockhart/DeepMine/actions/workflows/dashboard.yml) once on `main` and check the deployed URL in the workflow summary. Subsequent pushes to `main` deploy the tested Docker image after the API, bundle and Firestore emulator checks pass. Pull requests run checks only. To roll back, revert the offending commit on `main` or move traffic to a previous healthy revision in Cloud Run.
+[deploy/setup.sh](deploy/setup.sh) bootstraps a standalone Cloud Run deployment in a dedicated billing-enabled project. It is not required for the existing site. For a fork, review the IAM bindings and replace the repository and owner IDs, workflow condition, project, service identities and region. Firebase Hosting also needs the site configuration, publisher identity and Firestore rules in the target project. Set a budget alert before using paid services.
 
 **Limits**
 
@@ -117,8 +109,8 @@ Provide a long-lived inference command. Read the frozen file at `/model`, initia
 {"tick":42,"forward":1,"yaw":-3.2,"pitch":1,"attack":true,"slot":0}
 ```
 
-- Inputs include tick, remaining ticks, arena size, mining and placement settings, self, visible entities and terrain rays. Positions and velocities use world XYZ coordinates. Entity visibility requires line of sight within 48 blocks and a 120° cone. Rays sample 13 × 9 directions in 10° increments up to 24 blocks, reporting sample offsets, hit point, face and block ID. Sound events provide an ID, compass bearing in 22.5° units and approximate distance in four-block units. Hidden inventory and opponent health are withheld.
-- Actions default to neutral. Forward and strafe range from −1 to 1. Relative yaw and pitch are bounded to ±90° per tick. Slot selects hotbar 0–8. Move swaps a storage index 0–35 with a hotbar index. Boolean controls are jump, sprint, sneak, attack, use, swap, drop and glide. Release a held control by omitting it. Attack and use are mutually exclusive.
+- Inputs include tick, remaining ticks, arena size, mining and placement settings, self, visible entities and terrain rays. Positions and velocities use world XYZ coordinates. Entity visibility requires line of sight within 48 blocks and a 120Â° cone. Rays sample 13 Ã— 9 directions in 10Â° increments up to 24 blocks, reporting sample offsets, hit point, face and block ID. Sound events provide an ID, compass bearing in 22.5Â° units and approximate distance in four-block units. Hidden inventory and opponent health are withheld.
+- Actions default to neutral. Forward and strafe range from âˆ’1 to 1. Relative yaw and pitch are bounded to Â±90Â° per tick. Slot selects hotbar 0â€“8. Move swaps a storage index 0â€“35 with a hotbar index. Boolean controls are jump, sprint, sneak, attack, use, swap, drop and glide. Release a held control by omitting it. Attack and use are mutually exclusive.
 - Both bots receive the same pre-step world from their own perspective. The worker alternates inference order and pauses containers between responses. Synchronise GPU work before replying. Late or malformed responses count as misses. At the configured threshold or process failure the agent forfeits. New containers start each fight.
 - Elimination takes priority. When both survive, the greater attributed post-mitigation damage wins. Equal damage or simultaneous deaths draw. Win, draw and loss earn 1, 0.5 and 0. Both agents receive zero for a double forfeit. Score is the mean of per-style points percentages. Equal scores share a rank.
 
