@@ -1,0 +1,274 @@
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import time
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import Field, StringConstraints
+from starlette.concurrency import run_in_threadpool
+
+from . import store, tour
+from .rules import Cup, Name, Scenario, Strict, presets, standings
+
+app = FastAPI(title="DeepMine")
+
+
+def key(s):
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+def password(s, salt):
+    return hashlib.scrypt(s.encode(), salt=salt.encode(), n=16384, r=8, p=1).hex()
+
+
+def identity(req, d):
+    session = d["sessions"].get(key(req.cookies.get("dm", "")))
+    if not session or session[1] < time.time():
+        raise HTTPException(401, "Please sign in")
+    return session[0]
+
+
+def user(req: Request):
+    with store.transaction() as d:
+        return identity(req, d)
+
+
+def admin(name=Depends(user)):
+    with store.transaction() as d:
+        if not d["users"][name]["admin"]:
+            raise HTTPException(403, "Administrator only")
+    return name
+
+
+@app.middleware("http")
+async def protect(req, call_next):
+    if req.method != "GET" and req.headers.get("x-deepmine") != "1":
+        return JSONResponse({"detail": "Missing client header"}, 403)
+    r = await call_next(req)
+    r.headers["cache-control"] = "no-store"
+    return r
+
+
+class Login(Strict):
+    name: Annotated[str, StringConstraints(pattern="^[A-Za-z0-9_-]{2,32}$")]
+    password: str = Field(min_length=10, max_length=256)
+    invite: str = ""
+
+
+@app.post("/api/login")
+def login(data: Login, res: Response):
+    with store.transaction() as d:
+        u = d["users"].get(data.name)
+        if not u:
+            first = not d["users"]
+            if first:
+                if not data.invite or not hmac.compare_digest(
+                    key(data.invite), key(os.getenv("DM_ADMIN_CODE", ""))
+                ):
+                    raise HTTPException(403, "Enter the bootstrap code")
+            elif key(data.invite) in d["invites"]:
+                d["invites"].remove(key(data.invite))
+            else:
+                raise HTTPException(403, "A valid invitation is required")
+            salt = secrets.token_hex(16)
+            u = d["users"][data.name] = dict(
+                salt=salt, hash=password(data.password, salt), admin=first
+            )
+        elif not hmac.compare_digest(u["hash"], password(data.password, u["salt"])):
+            raise HTTPException(403, "Invalid credentials")
+        token = secrets.token_urlsafe()
+        d["sessions"][key(token)] = [data.name, time.time() + 86400]
+        res.set_cookie(
+            "dm",
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=os.getenv("DM_HTTPS") == "1",
+            max_age=86400,
+        )
+        return data.name
+
+
+@app.post("/api/logout")
+def logout(req: Request, res: Response):
+    with store.transaction() as d:
+        d["sessions"].pop(key(req.cookies.get("dm", "")), None)
+    res.delete_cookie("dm")
+
+
+@app.post("/api/invite")
+def invite(_=Depends(admin)):
+    code = secrets.token_urlsafe(16)
+    with store.transaction() as d:
+        d["invites"].append(key(code))
+    return code
+
+
+def cup(d, cid):
+    if cid not in d["cups"]:
+        raise HTTPException(404, "Competition not found")
+    return d["cups"][cid]
+
+
+def view(name):
+    with store.transaction() as d:
+        raw = json.loads(json.dumps(d["cups"]))
+        is_admin = d["users"][name]["admin"]
+        for c in raw.values():
+            if c["phase"] != "Finished":
+                c.pop("secret", None)
+            c["standings"] = standings(c)
+            for owner, e in c["entries"].items():
+                if owner != name:
+                    c["entries"][owner] = {
+                        k: e[k]
+                        for k in ["name", "version", "status", "hash", "image"]
+                        if k in e and (k != "image" or is_admin)
+                    }
+        return dict(
+            user=name,
+            admin=is_admin,
+            cups=raw,
+            worker=d["worker"],
+            scenarios=presets() + d["scenarios"],
+        )
+
+
+@app.get("/api/state")
+def state(name=Depends(user)):
+    return view(name)
+
+
+@app.websocket("/api/events")
+async def events(ws: WebSocket):
+    await ws.accept()
+    last = None
+    try:
+        while True:
+            with store.transaction() as d:
+                name = identity(ws, d)
+            data = await run_in_threadpool(view, name)
+            if data != last:
+                await ws.send_json(data)
+            last = data
+            await asyncio.sleep(1)
+    except Exception:
+        await ws.close()
+
+
+@app.post("/api/scenarios")
+def save(s: Scenario, _=Depends(admin)):
+    with store.transaction() as d:
+        d["scenarios"].append(s.model_dump())
+
+
+@app.post("/api/cups")
+def create(c: Cup, _=Depends(admin)):
+    cid = secrets.token_hex(6)
+    with store.transaction() as d:
+        d["cups"][cid] = dict(**c.model_dump(), phase="Open", entries={}, fixtures=[], id=cid)
+    return cid
+
+
+Command = Annotated[
+    list[Annotated[str, StringConstraints(min_length=1, max_length=512)]],
+    Field(min_length=1, max_length=64),
+]
+
+
+class Entry(Strict):
+    name: Name
+    version: Name
+    image: Annotated[str, StringConstraints(pattern=r"^([a-z0-9./:_-]+@)?sha256:[0-9a-f]{64}$")]
+    training: Command
+    inference: Command
+    protocol: str = Field("v1", pattern="^v1$")
+
+
+@app.post("/api/cups/{cid}/entry")
+def submit(cid: str, e: Entry, name=Depends(user)):
+    with store.transaction() as d:
+        c = cup(d, cid)
+        if c["phase"] != "Open":
+            raise HTTPException(409, "Entries locked")
+        c["entries"][name] = dict(
+            **e.model_dump(), status="Submitted", elapsed=0, logs=[], metrics=[]
+        )
+
+
+@app.post("/api/cups/{cid}/start")
+def start(cid: str, _=Depends(admin)):
+    with store.transaction() as d:
+        c = cup(d, cid)
+        if c["phase"] == "Paused":
+            c["phase"] = c.pop("resume")
+            c.pop("error", None)
+        elif c["phase"] == "Open" and len(c["entries"]) >= 2:
+            c["phase"] = "Queued"
+        else:
+            raise HTTPException(
+                409, "Need an open competition with at least two entrants or a paused run"
+            )
+
+
+@app.get("/api/cups/{cid}/replay/{index}")
+def replay(cid: str, index: int, offset: int = 0, _=Depends(user)):
+    with store.transaction() as d:
+        c = cup(d, cid)
+        if index < 0 or index >= len(c["fixtures"]):
+            raise HTTPException(404)
+    path = store.ROOT / cid / f"{index}.jsonl"
+    if not path.exists():
+        raise HTTPException(404, "Recording unavailable")
+    if offset < 0:
+        return FileResponse(path, filename=f"{cid}-{index}.jsonl")
+    with path.open("rb") as f:
+        if offset > path.stat().st_size:
+            offset = 0
+        f.seek(offset)
+        lines = []
+        while len(lines) < 200:
+            pos = f.tell()
+            line = f.readline()
+            if not line.endswith(b"\n"):
+                break
+            lines.append(json.loads(line))
+        return dict(frames=lines, offset=f.tell() if len(lines) == 200 else pos)
+
+
+@app.get("/api/catalog")
+def catalog(_=Depends(user)):
+    path = store.ROOT / "catalog.json"
+    if path.is_file():
+        return FileResponse(path)
+    return sorted({item["id"] for s in presets() for item in s["inventory"].values()})
+
+
+@app.get("/api/tour")
+def preview():
+    return tour.state()
+
+
+@app.get("/api/tour/{index}")
+def preview_match(index: int):
+    if not 0 <= index < 6:
+        raise HTTPException(404)
+    return tour.replay(index)
+
+
+@app.post("/api/preview")
+def preview_map(s: Scenario):
+    from .game import terrain
+
+    return terrain(s.model_dump(), 314)
+
+
+if os.getenv("DM_STATIC"):
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=os.environ["DM_STATIC"], html=True))

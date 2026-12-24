@@ -1,0 +1,6 @@
+syntax = "proto3";
+package deepmine;
+import "google/protobuf/struct.proto";
+service Practice {
+  rpc Play(google.protobuf.Struct) returns (google.protobuf.Struct);
+}

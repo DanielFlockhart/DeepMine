@@ -1,0 +1,1 @@
+{"required":true,"package":"deepmine.mixin","compatibilityLevel":"JAVA_25","mixins":["Clock","Damage","Changes","Sounds"],"injectors":{"defaultRequire":1}}

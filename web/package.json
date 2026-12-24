@@ -1,0 +1,28 @@
+{
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build --webpack",
+    "start": "next start",
+    "bundle": "esbuild standalone.tsx --bundle --jsx=automatic --minify --outdir=public-build && cp index.html public-build/"
+  },
+  "dependencies": {
+    "next": "16",
+    "react": "19",
+    "react-dom": "19",
+    "three": "0.180.0",
+    "recharts": "3",
+    "yaml": "^2.8.3",
+    "react-icons": "5.7.0"
+  },
+  "devDependencies": {
+    "typescript": "5",
+    "@types/react": "19",
+    "@types/node": "22",
+    "@types/three": "latest",
+    "prettier": "3",
+    "playwright": "latest",
+    "esbuild": "0.28.2",
+    "@types/react-dom": "19"
+  }
+}

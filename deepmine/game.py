@@ -1,0 +1,273 @@
+"""One isolated server process per world. Only the worker can send setup commands."""
+
+import contextlib
+import json
+import math
+import os
+import random
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from pydantic import Field
+
+from .rules import Strict
+from .store import ROOT
+
+GAME = Path(os.getenv("DM_GAME", ".local/game")).resolve()
+
+
+class Action(Strict):
+    forward: float = Field(0, ge=-1, le=1)
+    strafe: float = Field(0, ge=-1, le=1)
+    yaw: float = Field(0, ge=-90, le=90)
+    pitch: float = Field(0, ge=-90, le=90)
+    slot: int | None = Field(None, ge=0, le=8)
+    jump: bool = False
+    sneak: bool = False
+    sprint: bool = False
+    attack: bool = False
+    use: bool = False
+    glide: bool = False
+    swap: bool = False
+    drop: bool = False
+    move: tuple[int, int] | None = None
+
+    def checked(self, s):
+        if self.attack and self.use:
+            raise ValueError("Choose attack or use")
+        if self.move and not (0 <= self.move[0] < 36 and 0 <= self.move[1] < 9):
+            raise ValueError("Invalid slot")
+        return self.model_dump()
+
+
+def terrain(s, seed):
+    rng = random.Random(seed)
+    k = s["terrain"]
+    r = s["size"] // 2
+    h = s["elevation"]
+    blocks = []
+    for x in range(-r, r):
+        for z in range(-r, r):
+            spawn = abs(abs(x) - s["distance"] // 2) <= 2 and abs(z) <= 2
+            d = math.hypot(abs(x) - s["distance"] // 2, z)
+            y = 0
+            block = {
+                "nether": "netherrack",
+                "end": "end_stone",
+                "water": "sand",
+                "caves": "stone",
+                "canyon": "terracotta",
+            }.get(k, "grass_block")
+            if not spawn:
+                if k in ["islands", "bridges"] and d > 5 and abs(z) > (1 if k == "bridges" else -1):
+                    continue
+                if k == "water":
+                    y = -3
+                if k == "hills":
+                    y = round(h * math.sin(x / 6) * math.sin(z / 6))
+                if k == "canyon":
+                    y = min(h, max(0, abs(z) - 3))
+                if k == "towers" and x % 10 < 3 and z % 10 < 3:
+                    y = h
+                if k == "ruins" and x % 7 == 0 and z % 9 < 5:
+                    y = rng.randint(1, 4)
+                if k == "caves":
+                    blocks.append([x, 7, z, 9, "stone"])
+                if rng.randrange(100) < s["cover"] and k not in ["water", "islands", "bridges"]:
+                    blocks.append(
+                        [
+                            x,
+                            y + 1,
+                            z,
+                            y + (4 if k == "forest" else 1),
+                            "oak_log" if k == "forest" else "stone",
+                        ]
+                    )
+                    if k == "forest":
+                        blocks.append([x, y + 5, z, y + 5, "oak_leaves"])
+            if y < 0 and k == "water":
+                blocks.append([x, y + 1, z, 0, "water"])
+            blocks.append([x, y - 3, z, y - 1, "stone"])
+            blocks.append([x, y, z, y, block])
+    return blocks
+
+
+def commands(s):
+    dim = s["dimension"]
+    cmds = [
+        "difficulty " + s["difficulty"],
+        "time set " + str(s["time"]),
+        "weather " + s["weather"],
+        "gamerule minecraft:natural_health_regeneration " + str(s["regen"]).lower(),
+        "gamerule minecraft:advance_time false",
+        "gamerule minecraft:advance_weather false",
+        "gamerule minecraft:spawn_mobs false",
+        "worldborder center 0 0",
+        "worldborder set " + str(s["size"]),
+    ]
+    for i, name in enumerate(["Red", "Blue"]):
+        x = (2 * i - 1) * (s["distance"] // 2) + 0.5
+        cmds += [
+            f"execute in minecraft:{dim} run tp {name} {x} 101 0.5 {180 * i - 90} 0",
+            f"gamemode survival {name}",
+            f"clear {name}",
+        ]
+        for slot, it in s["inventory"].items():
+            target = (
+                "weapon.offhand"
+                if slot == "offhand"
+                else "armor." + slot
+                if not slot.isdigit()
+                else "hotbar." + slot
+                if int(slot) < 9
+                else "inventory." + str(int(slot) - 9)
+            )
+            components = []
+            if it["potion"]:
+                components.append('potion_contents={potion:"minecraft:' + it["potion"] + '"}')
+            if it["enchantments"]:
+                components.append("enchantments=" + json.dumps(it["enchantments"]))
+            item = it["id"] + ("[" + ",".join(components) + "]" if components else "")
+            cmds.append(f"item replace entity {name} {target} with {item} {it['count']}")
+        for effect, level in s["effects"].items():
+            cmds.append(f"effect give {name} {effect} infinite {level}")
+    return cmds
+
+
+class Game:
+    def __init__(self, s, seed):
+        self.scenario = s
+        self.blocks = terrain(s, seed)
+        self.stack = contextlib.ExitStack()
+        try:
+            path = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT)))
+            for name in ["mods", "libraries", "server.jar", "fabric-server-launch.jar", "versions"]:
+                if (GAME / name).exists():
+                    (path / name).symlink_to(GAME / name)
+            if not (GAME / "eula.txt").is_file():
+                raise RuntimeError("Run bridge/setup.py with EULA acceptance")
+            shutil.copy(GAME / "eula.txt", path)
+            sock = self.stack.enter_context(socket.socket())
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            sock.settimeout(1)
+            (path / "server.properties").write_text(f"""server-ip=127.0.0.1
+server-port=0
+online-mode=false
+level-type=minecraft:flat
+generate-structures=false
+level-seed={seed}
+max-tick-time=-1
+pause-when-empty-seconds=-1
+view-distance=5
+simulation-distance=5
+spawn-protection=0
+""")
+            log = self.stack.enter_context(open(ROOT / "server.log", "w"))
+            p = subprocess.Popen(
+                [
+                    "java",
+                    "-Xmx3G",
+                    f"-Ddm.port={sock.getsockname()[1]}",
+                    "-jar",
+                    "fabric-server-launch.jar",
+                    "nogui",
+                ],
+                cwd=path,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+            )
+
+            def close():
+                if p.poll() is None:
+                    p.kill()
+                p.wait()
+
+            self.stack.callback(close)
+            deadline = time.monotonic() + 180
+            while True:
+                try:
+                    conn, _ = sock.accept()
+                    break
+                except TimeoutError:
+                    if p.poll() is not None or time.monotonic() > deadline:
+                        raise RuntimeError("Minecraft startup failed, see server.log")
+            self.stack.enter_context(conn)
+            conn.settimeout(120)
+            self.file = self.stack.enter_context(conn.makefile("rwb"))
+            self.frame = self.request(dict(scenario=s, blocks=self.blocks, commands=commands(s)))
+            catalog = self.frame.pop("catalog")
+            (ROOT / "catalog.json").write_text(json.dumps(catalog))
+            if any(i["id"] not in catalog for i in s["inventory"].values()):
+                raise ValueError("Unknown Minecraft item")
+        except BaseException:
+            self.close()
+            raise
+
+    def request(self, msg):
+        self.file.write(json.dumps(msg).encode() + b"\n")
+        self.file.flush()
+        return json.loads(self.file.readline())
+
+    def step(self, actions):
+        self.frame = self.request(dict(actions=actions))
+        return self.frame
+
+    def close(self):
+        self.stack.close()
+
+
+@contextlib.contextmanager
+def practice(directory, c):
+    import grpc
+    from google.protobuf.json_format import MessageToDict
+    from google.protobuf.struct_pb2 import Struct
+
+    games = []
+
+    def play(req, ctx):
+        data = MessageToDict(req)
+        if "reset" in data:
+            if games:
+                games.pop().close()
+            games.append(Game(c["scenarios"][int(data["reset"])], int(data.get("seed", 0))))
+        elif games:
+            if len(data["actions"]) != 2:
+                ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Two actions required")
+            games[0].step([Action(**a).checked(games[0].scenario) for a in data["actions"]])
+        else:
+            ctx.abort(grpc.StatusCode.FAILED_PRECONDITION, "Reset first")
+        out = Struct()
+        out.update(games[0].frame)
+        return out
+
+    server = grpc.server(ThreadPoolExecutor(max_workers=1))
+    server.add_generic_rpc_handlers(
+        (
+            grpc.method_handlers_generic_handler(
+                "deepmine.Practice",
+                {
+                    "Play": grpc.unary_unary_rpc_method_handler(
+                        play,
+                        request_deserializer=Struct.FromString,
+                        response_serializer=Struct.SerializeToString,
+                    )
+                },
+            ),
+        )
+    )
+    path = directory / "game.sock"
+    server.add_insecure_port("unix:" + str(path))
+    server.start()
+    path.chmod(0o666)
+    try:
+        yield
+    finally:
+        server.stop(0).wait()
+        if games:
+            games[0].close()

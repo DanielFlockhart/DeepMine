@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"deepmine","version":"1.0.0","name":"DeepMine","environment":"server","mixins":["deepmine.mixins.json"],"depends":{"minecraft":"26.4.1","carpet":"*","fabricloader":"0.20.1"}}

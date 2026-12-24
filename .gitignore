@@ -1,0 +1,9 @@
+.local/
+.venv/
+__pycache__/
+*.pyc
+node_modules/
+.next/
+.env
+*.tsbuildinfo
+web/public-build/

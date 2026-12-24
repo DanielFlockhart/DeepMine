@@ -1,0 +1,1242 @@
+"use client";
+import React, { useState as state, useEffect, useMemo } from "react";
+import {
+  FiGrid,
+  FiBox,
+  FiActivity,
+  FiLayers,
+  FiMonitor,
+  FiAward,
+  FiServer,
+  FiPlus,
+  FiSettings,
+  FiLogOut,
+  FiPlay,
+  FiChevronRight,
+  FiDownload,
+  FiFlag,
+  FiFilm,
+  FiArrowRight,
+  FiCopy,
+} from "react-icons/fi";
+import { parse, stringify } from "yaml";
+import { World, skyline } from "./World";
+
+const tabs = [
+  "Overview",
+  "Competitions",
+  "My agents",
+  "Training",
+  "Scenarios",
+  "Arena",
+  "Replays",
+  "Rankings",
+  "Infrastructure",
+  "Settings",
+];
+const icons = [
+  FiGrid,
+  FiFlag,
+  FiBox,
+  FiActivity,
+  FiLayers,
+  FiMonitor,
+  FiFilm,
+  FiAward,
+  FiServer,
+  FiSettings,
+];
+const landscape = skyline();
+const list = (x: any): any[] => Object.values(x || {});
+const duration = (s: number) =>
+  s >= 3600
+    ? (s / 3600).toFixed(1) + " h"
+    : s >= 60
+      ? Math.floor(s / 60) + "m " + Math.floor(s % 60) + "s"
+      : Math.floor(s) + "s";
+const slots = [
+  ...Array.from({ length: 36 }, (_, i) => String(i)),
+  "head",
+  "chest",
+  "legs",
+  "feet",
+  "offhand",
+];
+const label = (s: string) => s.replaceAll("_", " ");
+function saveFile(s: any, name: string) {
+  let a = document.createElement("a");
+  a.download = name + ".yaml";
+  a.href = URL.createObjectURL(new Blob([stringify(s)]));
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+async function api(url: string, data?: any) {
+  const r = await fetch(
+    "/api/" + url,
+    data === undefined
+      ? { cache: "no-store" }
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-DeepMine": "1" },
+          body: JSON.stringify(data),
+        },
+  );
+  const payload = await r.json();
+  if (!r.ok)
+    throw Error(
+      typeof payload.detail === "string"
+        ? payload.detail
+        : JSON.stringify(payload.detail),
+    );
+  return payload;
+}
+function Logo() {
+  return (
+    <div className="logo">
+      <FiBox /> DeepMine
+    </div>
+  );
+}
+function Field({ title, value, set, type = "text", ...rest }: any) {
+  return (
+    <label>
+      {title}
+      <input
+        type={type}
+        value={value ?? ""}
+        onChange={(e) =>
+          set(type === "number" ? Number(e.target.value) : e.target.value)
+        }
+        {...rest}
+      />
+    </label>
+  );
+}
+function Picks({ options, value, set }: any) {
+  return (
+    <select value={value} onChange={(e) => set(e.target.value)}>
+      {options.map((o: string) => (
+        <option key={o} value={o}>
+          {label(o)}
+        </option>
+      ))}
+    </select>
+  );
+}
+function Head({ title, children }: any) {
+  return (
+    <div className="between">
+      <h2>{title}</h2>
+      {children}
+    </div>
+  );
+}
+function Chip({ children }: any) {
+  return <span className="chip">{children}</span>;
+}
+function Table({ rows, headers }: any) {
+  return (
+    <div className="scroll">
+      <table>
+        <thead>
+          <tr>
+            {headers.map((h: string) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row: any, i: number) => (
+            <tr key={i}>
+              {row.map((v: any, j: number) => (
+                <td key={j}>{v}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!rows.length && <p>No results yet.</p>}
+    </div>
+  );
+}
+function Rankings({ cup, full = false }: any) {
+  const scores = cup.standings;
+  return (
+    <section>
+      <Head title="Standings">
+        <Chip>{scores.length} entrants</Chip>
+      </Head>
+      <Table
+        headers={["Rank", "Agent", "W / D / L", "Damage", "Score"]}
+        rows={scores.map((r: any) => [
+          "#" + (scores.findIndex((a: any) => a.score === r.score) + 1),
+          <b>
+            {cup.entries[r.name].name} <small>{r.name}</small>
+          </b>,
+          [r.wins, r.draws, r.losses].join(" / "),
+          r.damage.toFixed(1),
+          <strong>{r.score.toFixed(1)}%</strong>,
+        ])}
+      />
+      {full &&
+        ["styles", "against"].map((k) => (
+          <React.Fragment key={k}>
+            <h3>{k === "styles" ? "Style breakdown" : "Head to head"}</h3>
+            <Table
+              headers={[
+                "Entrant",
+                k === "styles" ? "Style" : "Opponent",
+                "Points earned",
+              ]}
+              rows={scores.flatMap((r: any) =>
+                Object.keys(r[k]).map((n) => [
+                  r.name,
+                  n,
+                  r[k][n].toFixed(2) + "%",
+                ]),
+              )}
+            />
+          </React.Fragment>
+        ))}
+    </section>
+  );
+}
+
+function Studio({ data, action }: any) {
+  const [s, set] = state<any>(data.scenarios[0]),
+    [slot, pick] = state("0"),
+    [catalog, items] = state<string[]>([]),
+    [yaml, source] = state(""),
+    [blocks, map] = state<any[]>([]);
+  const edit = (key: string, value: any) => set({ ...s, [key]: value });
+  useEffect(() => {
+    if (!data.tour) api("catalog").then(items);
+    else
+      items(
+        Array.from(
+          new Set<string>(
+            data.scenarios.flatMap((v: any) =>
+              list(v.inventory).map((i) => i.id),
+            ),
+          ),
+        ),
+      );
+  }, []);
+  useEffect(() => {
+    let dead = false;
+    const t = setTimeout(
+      () =>
+        api("preview", s)
+          .then((b) => {
+            if (!dead) map(b);
+          })
+          .catch(() => map([])),
+      300,
+    );
+    return () => {
+      dead = true;
+      clearTimeout(t);
+    };
+  }, [s]);
+  const it = s.inventory[slot] || { id: "", count: 1, enchantments: {} };
+  const item = (patch: any) =>
+    edit("inventory", { ...s.inventory, [slot]: { ...it, ...patch } });
+  const field = (k: string, title = k) => (
+    <Field
+      key={k}
+      title={title}
+      type={typeof s[k] === "number" ? "number" : "text"}
+      value={s[k]}
+      set={(v: any) => edit(k, v)}
+    />
+  );
+  return (
+    <>
+      <div className="between">
+        <select
+          aria-label="Template"
+          defaultValue="0"
+          onChange={(e) => set(data.scenarios[+e.target.value])}
+        >
+          {data.scenarios.map((v: any, i: number) => (
+            <option value={i} key={i}>
+              {v.name}
+            </option>
+          ))}
+        </select>
+        <div className="buttons">
+          <button onClick={() => source(stringify(s))}>Edit YAML</button>
+          <button onClick={() => saveFile(s, s.name)}>
+            <FiDownload /> Export
+          </button>
+          {data.admin && (
+            <button
+              className="primary"
+              onClick={() => action("scenarios", s, "Saved as a new version")}
+            >
+              Save version
+            </button>
+          )}
+        </div>
+      </div>
+      {yaml !== "" && (
+        <section>
+          <label>
+            Import scenario
+            <input
+              type="file"
+              accept=".yaml,.yml,.json"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) source(await f.text());
+              }}
+            />
+          </label>
+          <textarea
+            value={yaml}
+            onChange={(e) => source(e.target.value || " ")}
+          />
+          <button
+            onClick={async () => {
+              try {
+                let parsed = parse(yaml);
+                await api("preview", parsed);
+                set({ ...data.scenarios[0], ...parsed });
+                source("");
+              } catch (e) {
+                alert(e);
+              }
+            }}
+          >
+            Apply YAML
+          </button>{" "}
+          <button onClick={() => source("")}>Cancel</button>
+        </section>
+      )}
+      <div className="split">
+        <section>
+          <Head title="World settings" />
+          <div className="fields">
+            {field("name")}
+            <label>
+              Effects (JSON)
+              <input
+                key={s.name}
+                defaultValue={JSON.stringify(s.effects)}
+                onBlur={(e) => {
+                  try {
+                    edit("effects", JSON.parse(e.target.value));
+                  } catch {
+                    alert("Use a JSON object");
+                  }
+                }}
+              />
+            </label>
+            <label>
+              Terrain
+              <Picks
+                options={"plains forest islands towers canyon water ruins caves bridges nether end hills".split(
+                  " ",
+                )}
+                value={s.terrain}
+                set={(v: string) => edit("terrain", v)}
+              />
+            </label>
+            {[
+              "size",
+              "distance",
+              "elevation",
+              "cover",
+              "ticks",
+              "health",
+              "hunger",
+              "time",
+            ].map((k) => field(k))}
+            {Object.entries({
+              dimension: ["overworld", "the_nether", "the_end"],
+              weather: ["clear", "rain", "thunder"],
+              difficulty: ["easy", "normal", "hard"],
+            }).map(([k, options]) => (
+              <label key={k}>
+                {k}
+                <Picks
+                  options={options}
+                  value={s[k]}
+                  set={(v: string) => edit(k, v)}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="buttons">
+            {["regen", "place", "mine"].map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={s[k]}
+                  onChange={() => edit(k, !s[k])}
+                />
+                {k}
+              </label>
+            ))}
+          </div>
+        </section>
+        <section>
+          <Head title="Spawn preview">
+            <Chip>
+              {s.size} × {s.size}
+            </Chip>
+          </Head>
+          <div className="map">
+            {blocks.length ? (
+              <World
+                blocks={blocks}
+                players={[-1, 1].map((v) => ({
+                  pos: [(v * s.distance) / 2, 101, 0],
+                  yaw: -v * 90,
+                }))}
+              />
+            ) : (
+              <p>Check scenario settings</p>
+            )}
+          </div>
+          <p>Drag to orbit. Scroll to zoom.</p>
+        </section>
+      </div>
+      <section>
+        <Head title="Loadout">
+          <Chip>{Object.keys(s.inventory).length} slots filled</Chip>
+        </Head>
+        <div className="inventory">
+          {slots.map((k) => (
+            <button
+              className={k === slot ? "active" : ""}
+              key={k}
+              draggable
+              onClick={() => pick(k)}
+              onDragStart={(e) => e.dataTransfer.setData("text", k)}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                let from = e.dataTransfer.getData("text");
+                if (!slots.includes(from)) return;
+                let v = { ...s.inventory };
+                [v[k], v[from]] = [v[from], v[k]];
+                edit("inventory", JSON.parse(JSON.stringify(v)));
+                pick(k);
+              }}
+            >
+              <small>{k}</small>
+              {label(s.inventory[k]?.id || "—")}{" "}
+              {s.inventory[k]?.count > 1 ? " ×" + s.inventory[k].count : ""}
+            </button>
+          ))}
+        </div>
+        <div className="fields">
+          <Field
+            title={"Slot " + slot}
+            list="items"
+            value={it.id}
+            set={(id: string) => item({ id })}
+          />
+          <datalist id="items">
+            {catalog.map((x) => (
+              <option key={x}>{x}</option>
+            ))}
+          </datalist>
+          <Field
+            title="Count"
+            type="number"
+            value={it.count}
+            set={(count: number) => item({ count })}
+          />
+          <Field
+            title="Potion"
+            value={it.potion || ""}
+            set={(x: string) => item({ potion: x || null })}
+          />
+          <label>
+            Enchantments (JSON)
+            <input
+              key={slot + s.name}
+              defaultValue={JSON.stringify(it.enchantments)}
+              onBlur={(e) => {
+                try {
+                  item({ enchantments: JSON.parse(e.target.value) });
+                } catch {
+                  alert("Invalid JSON");
+                }
+              }}
+            />
+          </label>
+        </div>
+        <button
+          onClick={() => {
+            const v = { ...s.inventory };
+            delete v[slot];
+            edit("inventory", v);
+          }}
+        >
+          Clear slot
+        </button>
+      </section>
+    </>
+  );
+}
+
+function Watch({ cup, index, tour }: any) {
+  const [frames, add] = state<any[]>([]),
+    [t, seek] = state(0),
+    [playing, play] = state(true),
+    [speed, rate] = state(1),
+    [follow, set] = state(-1),
+    [error, fail] = state("");
+  const f = cup.fixtures[index];
+  const url = tour ? "tour/" + index : "cups/" + cup.id + "/replay/" + index;
+  useEffect(() => {
+    let dead = false,
+      offset = 0,
+      timeout: any;
+    async function more() {
+      try {
+        let r = await api(url + "?offset=" + offset);
+        if (dead) return;
+        if (r.frames.length) {
+          add((a) => a.concat(r.frames));
+          offset = r.offset;
+          fail("");
+        }
+        if (!tour && (r.frames.length === 200 || !("winner" in f)))
+          timeout = setTimeout(more, r.frames.length === 200 ? 5 : 700);
+      } catch {
+        if (!dead) {
+          fail("Waiting for the first frame…");
+          if (!("winner" in f)) timeout = setTimeout(more, 1500);
+        }
+      }
+    }
+    more();
+    return () => {
+      dead = true;
+      clearTimeout(timeout);
+    };
+  }, [url]);
+  useEffect(() => {
+    if (!playing) return;
+    let id = setInterval(
+      () => seek((i) => Math.min(i + 1, Math.max(0, frames.length - 1))),
+      50 / speed,
+    );
+    return () => clearInterval(id);
+  }, [playing, speed, frames.length]);
+  const frame = frames[t];
+  const changes = useMemo(
+    () => frames.flatMap((f, i) => (f.changes?.length ? [i] : [])),
+    [frames],
+  );
+  const last = changes.filter((i) => i <= t).at(-1);
+  const blocks = useMemo(() => {
+    if (last === undefined) return frames[0]?.blocks || [];
+    const m = new Map();
+    for (const fr of frames.slice(0, last + 1))
+      for (const [x, y, z, h, id] of fr.blocks || fr.changes || [])
+        for (let a = y; a <= h; a++) {
+          let k = [x, a, z].join();
+          if (id === "air") m.delete(k);
+          else m.set(k, [x, a, z, a, id]);
+        }
+    return Array.from(m.values());
+  }, [last, frames[0]]);
+  return (
+    <section>
+      <Head title={cup.scenarios[f.style].name + "  /  Round " + (index + 1)}>
+        <Chip>Tick {t}</Chip>
+      </Head>
+      {error}
+      {frame && (
+        <>
+          <div className="between">
+            {frame.players.map((p: any, i: number) => (
+              <div key={i}>
+                <b>{f.sides[i]}</b> · {p.health.toFixed(1)} HP · {p.main.id} ·{" "}
+                {frame.damage[i].toFixed(1)} dealt
+              </div>
+            ))}
+          </div>
+          <div className="map big">
+            <World
+              blocks={blocks}
+              players={frame.players}
+              entities={frame.entities}
+              follow={follow}
+            />
+          </div>
+          <input
+            aria-label="Timeline"
+            type="range"
+            min="0"
+            max={frames.length - 1}
+            value={t}
+            onChange={(e) => {
+              seek(+e.target.value);
+              play(false);
+            }}
+          />
+          <div className="buttons">
+            <button
+              onClick={() => {
+                if (t === frames.length - 1) {
+                  seek(0);
+                  play(true);
+                } else play(!playing);
+              }}
+            >
+              {t === frames.length - 1 ? "Restart" : playing ? "Pause" : "Play"}
+            </button>
+            {[0.5, 1, 2, 4].map((x) => (
+              <button
+                className={x === speed ? "active" : ""}
+                key={x}
+                onClick={() => rate(x)}
+              >
+                {x}×
+              </button>
+            ))}
+            <select value={follow} onChange={(e) => set(+e.target.value)}>
+              <option value={-1}>Orbit camera</option>
+              {f.sides.map((n: string, i: number) => (
+                <option key={n} value={i}>
+                  Follow {n}
+                </option>
+              ))}
+            </select>
+            {!tour && (
+              <a href={"/api/" + url + "?offset=-1"}>Download replay</a>
+            )}
+          </div>
+          {frame.hits?.map((hit: any, i: number) => (
+            <p key={i}>
+              {f.sides[hit.target]} took {hit.amount.toFixed(1)} damage ·{" "}
+              {hit.source}
+            </p>
+          ))}
+          {f.misses && (
+            <p>
+              Missed decisions ·{" "}
+              {f.sides
+                .map((n: string, i: number) => n + " " + f.misses[i])
+                .join(" / ")}
+            </p>
+          )}
+          <details>
+            <summary>Inventories and actions</summary>
+            <pre>
+              {JSON.stringify(
+                { players: frame.players, actions: frame.actions },
+                null,
+                2,
+              )}
+            </pre>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Progress({ entry, cup }: any) {
+  const [metric, choose] = state("");
+  if (!entry) return <section>Submit an agent to track training.</section>;
+  const rows = entry.metrics || [],
+    keys = Array.from(
+      new Set<string>(rows.flatMap((r: any) => Object.keys(r))),
+    ).filter((k) => k !== "seconds");
+  const k = metric || keys[0],
+    series = rows.filter((r: any) => k in r).map((r: any) => r[k]),
+    max = Math.max(...series),
+    min = Math.min(...series);
+  return (
+    <section>
+      <Head title={entry.name}>
+        <Chip>{entry.status}</Chip>
+      </Head>
+      <p>
+        {duration(entry.elapsed)} used · {duration(cup.seconds - entry.elapsed)}{" "}
+        remaining
+      </p>
+      <progress value={entry.elapsed} max={cup.seconds} />
+      {keys.length > 0 && (
+        <>
+          <Head title={k + " · " + series.at(-1)}>
+            <Picks options={keys} value={k} set={choose} />
+          </Head>
+          <svg viewBox="0 0 640 150" width="100%">
+            <polyline
+              fill="none"
+              stroke="#acf875"
+              strokeWidth="2"
+              points={series
+                .map((v: number, i: number) =>
+                  [
+                    (i * 638) / Math.max(1, series.length - 1),
+                    140 - (130 * (v - min)) / (max - min || 1),
+                  ].join(),
+                )
+                .join(" ")}
+            />
+          </svg>
+        </>
+      )}
+      {entry.hash && <p>Frozen SHA-256 · {entry.hash}</p>}
+      <h3>Training log</h3>
+      <pre>{entry.logs?.join("\n") || "No log lines yet"}</pre>
+    </section>
+  );
+}
+const example = stringify({
+  name: "Kestrel",
+  version: "1.0",
+  image: "sha256:<64 hex characters>",
+  training: ["python", "train.py"],
+  inference: ["python", "compete.py"],
+  protocol: "v1",
+});
+export default function App() {
+  const [data, load] = state<any>(),
+    [page, go] = state(0),
+    [selected, select] = state(""),
+    [notice, say] = state(""),
+    [code, setCode] = state(""),
+    [index, watch] = state(0),
+    [manifest, write] = state(example),
+    [query, search] = state(""),
+    [form, edit] = state<any>({
+      name: "",
+      seconds: 86400,
+      seeds: 5,
+      deadline: 50,
+      misses: 20,
+    }),
+    [kits, toggle] = state<number[]>([0]);
+  const refresh = () =>
+    api("state")
+      .then(load)
+      .catch(() => load(null));
+  useEffect(() => {
+    refresh();
+  }, []);
+  useEffect(() => {
+    if (!data?.user || data.tour) return;
+    const ws = new WebSocket(
+      (location.protocol === "https:" ? "wss://" : "ws://") +
+        location.host +
+        "/api/events",
+    );
+    ws.onmessage = (e) => load(JSON.parse(e.data));
+    const timer = setInterval(() => {
+      if (ws.readyState !== 1) refresh();
+    }, 4000);
+    return () => {
+      ws.close();
+      clearInterval(timer);
+    };
+  }, [data?.user, data?.tour]);
+  async function action(
+    url: string,
+    value: any,
+    msg = "",
+    done?: (v: any) => void,
+  ) {
+    try {
+      let v = await api(url, value);
+      await refresh();
+      say(msg);
+      done?.(v);
+    } catch (e: any) {
+      say(e.message);
+    }
+  }
+  const note = notice && (
+    <button className="note" onClick={() => say("")}>
+      {notice} ×
+    </button>
+  );
+  if (data === undefined) return <Logo />;
+  if (!data)
+    return (
+      <main className="login">
+        <div className="art">
+          <World blocks={landscape} hero />
+        </div>
+        <section>
+          <Logo />
+          <h1>Competition console</h1>
+          <p>Sign in or use your invitation to join.</p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              action(
+                "login",
+                Object.fromEntries(new FormData(e.currentTarget)),
+              );
+            }}
+          >
+            <label>
+              Username
+              <input required name="name" autoComplete="username" />
+            </label>
+            <label>
+              Password
+              <input
+                type="password"
+                name="password"
+                required
+                minLength={10}
+                autoComplete="current-password"
+              />
+            </label>
+            <label>
+              Invitation or setup code
+              <input name="invite" placeholder="First sign-in only" />
+            </label>
+            <button className="primary">
+              Continue <FiArrowRight />
+            </button>
+            <button type="button" onClick={() => api("tour").then(load)}>
+              Explore demo
+            </button>
+          </form>
+          {note}
+        </section>
+      </main>
+    );
+  const cups = list(data.cups),
+    cup = data.cups[selected] || cups.at(-1),
+    entry = cup?.entries[data.user],
+    fixtures: any[] = cup?.fixtures || [],
+    finished = fixtures.filter((f) => "winner" in f),
+    worker = data.worker,
+    online = worker.lastSeen * 1000 > Date.now() - 17000;
+  const replay = (i: number) => {
+    watch(i);
+    go(6);
+  };
+  const rounds = (
+    <section>
+      <Head title="Match history">
+        <input
+          type="search"
+          placeholder="Filter rounds"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+      </Head>
+      <Table
+        headers={["Round", "Style", "Duel", "Winner", "Result", "Replay"]}
+        rows={fixtures.flatMap((f, i) => {
+          const k = cup.scenarios[f.style].name;
+          return "winner" in f &&
+            (k + f.sides.join(" ")).toLowerCase().includes(query.toLowerCase())
+            ? [
+                [
+                  i + 1,
+                  k,
+                  f.sides.join(" vs "),
+                  f.sides[f.winner] || "Draw",
+                  f.reason,
+                  <button onClick={() => replay(i)}>
+                    <FiPlay /> Watch
+                  </button>,
+                ],
+              ]
+            : [];
+        })}
+      />
+    </section>
+  );
+  return (
+    <div className="shell">
+      <aside>
+        <Logo />
+        <nav>
+          {tabs.map((tab, i) => {
+            const Icon = icons[i];
+            return (
+              <React.Fragment key={tab}>
+                {[0, 5, 8].includes(i) && (
+                  <small>
+                    {i === 0 ? "Workspace" : i === 5 ? "Competition" : "System"}
+                  </small>
+                )}
+                <button
+                  onClick={() => {
+                    go(i);
+                    say("");
+                  }}
+                  className={i === page ? "active" : ""}
+                >
+                  <Icon />
+                  {tab}
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+        <button
+          onClick={() => {
+            if (data.tour) load(null);
+            else action("logout", {});
+            go(0);
+            select("");
+            setCode("");
+            write(example);
+          }}
+        >
+          <FiLogOut />
+          {data.tour ? "Exit demo" : "Sign out"}
+        </button>
+      </aside>
+      <main>
+        <header className="between">
+          <span>
+            DeepMine <FiChevronRight /> {tabs[page]}
+          </span>
+          <div className="buttons">
+            {cups.length > 0 && (
+              <select
+                aria-label="Competition"
+                value={cup.id}
+                onChange={(e) => {
+                  select(e.target.value);
+                  watch(0);
+                }}
+              >
+                {cups.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <span className="avatar">{data.user[0]}</span>
+            {data.user}
+          </div>
+        </header>
+        {data.tour && (
+          <div className="banner">
+            Read-only demo · Synthetic match and training data
+          </div>
+        )}
+        <div className="content">
+          <div className="between">
+            <h1>{tabs[page]}</h1>
+            {data.admin && page === 0 && (
+              <button className="primary" onClick={() => go(1)}>
+                <FiPlus /> New competition
+              </button>
+            )}
+          </div>
+          {note}
+          {page === 0 && (
+            <>
+              <div className="hero">
+                <div className="art">
+                  <World blocks={landscape} hero />
+                </div>
+                <div className="copy">
+                  <small>JAVA EDITION &nbsp; / &nbsp; 26.4.1</small>
+                  <h1>{cup?.name || "Your first tournament"}</h1>
+                  <p>
+                    {cup
+                      ? cup.phase +
+                        "   ·   " +
+                        cup.scenarios.map((s: any) => s.name).join(" / ")
+                      : "Choose your kits, set a training budget and invite your opponents."}
+                  </p>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      cup && finished.length
+                        ? replay(fixtures.findLastIndex((f) => "winner" in f))
+                        : go(cup ? 2 : 1)
+                    }
+                  >
+                    {finished.length ? (
+                      <>
+                        <FiPlay /> Watch latest duel
+                      </>
+                    ) : cup ? (
+                      "My submission"
+                    ) : (
+                      "Set up competition"
+                    )}
+                  </button>
+                </div>
+              </div>
+              <div className="stats">
+                {[
+                  ["Entrants", list(cup?.entries).length],
+                  ["Training budget", cup ? duration(cup.seconds) : "—"],
+                  ["Styles available", data.scenarios.length],
+                  ["Rounds played", finished.length + " / " + fixtures.length],
+                ].map(([k, v]) => (
+                  <section key={k}>
+                    <small>{k}</small>
+                    <h2>{v}</h2>
+                  </section>
+                ))}
+              </div>
+              {cup && <Rankings cup={cup} />}
+              <section>
+                <Head title="Scenario library">
+                  <button onClick={() => go(4)}>
+                    Open editor <FiArrowRight />
+                  </button>
+                </Head>
+                <div className="buttons">
+                  {data.scenarios.slice(0, 12).map((s: any) => (
+                    <Chip key={s.name}>{s.name}</Chip>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+          {!cup && [2, 3, 5, 6, 7].includes(page) && (
+            <section>
+              Once a competition is created, it will appear here.
+            </section>
+          )}
+          {page === 1 && (
+            <>
+              {cups.map((c) => (
+                <section key={c.id}>
+                  <Head title={c.name}>
+                    <Chip>{c.phase}</Chip>
+                  </Head>
+                  <p>{c.scenarios.map((s: any) => s.name).join(" · ")}</p>
+                  <p>
+                    {duration(c.seconds)} per entrant · {c.deadline} ms per
+                    decision · {c.seeds} seeds per style
+                  </p>
+                  <p>
+                    Entrants ·{" "}
+                    {Object.keys(c.entries).join(", ") ||
+                      "Waiting for submissions"}
+                  </p>
+                  {c.error && <p>{c.error}</p>}
+                  <div className="buttons">
+                    <button
+                      onClick={() => {
+                        select(c.id);
+                        go(2);
+                      }}
+                    >
+                      View entries
+                    </button>
+                    {data.admin && ["Open", "Paused"].includes(c.phase) && (
+                      <button
+                        className="primary"
+                        onClick={() => {
+                          if (
+                            confirm(
+                              "Lock submissions and queue this competition?",
+                            )
+                          )
+                            action("cups/" + c.id + "/start", {});
+                        }}
+                      >
+                        {c.phase === "Open" ? "Lock & queue" : "Resume"}
+                      </button>
+                    )}
+                    <button onClick={() => saveFile(c, c.name)}>
+                      Export manifest
+                    </button>
+                  </div>
+                </section>
+              ))}
+              {data.admin && (
+                <section>
+                  <Head title="New competition" />
+                  <div className="fields">
+                    {Object.keys(form).map((k) => (
+                      <Field
+                        key={k}
+                        title={
+                          (
+                            {
+                              seconds: "Training seconds",
+                              seeds: "Seeds per style",
+                              deadline: "Decision window (ms)",
+                              misses: "Forfeit after misses",
+                            } as any
+                          )[k] || k
+                        }
+                        value={form[k]}
+                        type={k === "name" ? "text" : "number"}
+                        set={(v: any) => edit({ ...form, [k]: v })}
+                      />
+                    ))}
+                  </div>
+                  <h3>Included styles</h3>
+                  <div className="buttons">
+                    {data.scenarios.map((s: any, i: number) => (
+                      <button
+                        key={i}
+                        className={kits.includes(i) ? "active" : ""}
+                        onClick={() =>
+                          toggle(
+                            kits.includes(i)
+                              ? kits.filter((x) => x !== i)
+                              : [...kits, i],
+                          )
+                        }
+                      >
+                        {s.name}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    className="primary"
+                    onClick={() =>
+                      action(
+                        "cups",
+                        {
+                          ...form,
+                          scenarios: kits.map((i) => data.scenarios[i]),
+                        },
+                        "Competition created",
+                        select,
+                      )
+                    }
+                  >
+                    Create competition
+                  </button>
+                </section>
+              )}
+            </>
+          )}
+          {page === 2 && cup && (
+            <>
+              <section>
+                <Head title="Entrants" />
+                <Table
+                  headers={["Owner", "Agent", "Version", "Status"]}
+                  rows={Object.entries(cup.entries).map(([n, e]: any) => [
+                    n,
+                    e.name,
+                    e.version,
+                    e.status,
+                  ])}
+                />
+              </section>
+              {cup.phase === "Open" && (
+                <section>
+                  <Head title="Submit a Docker image" />
+                  <p>
+                    Paste a manifest with an immutable image digest or import a
+                    YAML file.
+                  </p>
+                  <input
+                    type="file"
+                    accept=".yaml,.yml,.json"
+                    onChange={async (e) =>
+                      write(await e.target.files![0].text())
+                    }
+                  />
+                  <textarea
+                    value={manifest}
+                    onChange={(e) => write(e.target.value)}
+                  />
+                  <button
+                    className="primary"
+                    onClick={() => {
+                      try {
+                        action(
+                          "cups/" + cup.id + "/entry",
+                          parse(manifest),
+                          "Agent submitted",
+                        );
+                      } catch (e) {
+                        say(String(e));
+                      }
+                    }}
+                  >
+                    {entry ? "Replace entry" : "Submit agent"}
+                  </button>
+                </section>
+              )}
+            </>
+          )}
+          {page === 3 && cup && (
+            <Progress key={cup.id} entry={entry} cup={cup} />
+          )}
+          {page === 4 && <Studio data={data} action={action} />}
+          {page === 5 &&
+            cup &&
+            (cup.live != null && cup.phase === "Finals" ? (
+              <Watch cup={cup} key={cup.id + cup.live} index={cup.live} />
+            ) : (
+              <section>
+                <Head title="No live duel" />
+                <p>Live playback starts automatically when a final begins.</p>
+                <button onClick={() => go(6)}>Browse replays</button>
+              </section>
+            ))}
+          {page === 6 && cup && (
+            <>
+              {fixtures[index] && "winner" in fixtures[index] && (
+                <Watch
+                  cup={cup}
+                  index={index}
+                  key={cup.id + index}
+                  tour={data.tour}
+                />
+              )}
+              {rounds}
+            </>
+          )}
+          {page === 7 && cup && <Rankings cup={cup} full />}
+          {page === 8 && (
+            <section>
+              <Head title="Competition worker">
+                <Chip>{online ? "Connected" : "Offline"}</Chip>
+              </Head>
+              <Table
+                headers={["Resource", "Value"]}
+                rows={Object.entries(worker)}
+              />
+              <h3>Run queue</h3>
+              {cups.map((c) => (
+                <p key={c.id}>
+                  {c.name} · {c.phase}
+                </p>
+              ))}
+            </section>
+          )}
+          {page === 9 && (
+            <section>
+              <Head title={data.user}>
+                <Chip>{data.admin ? "Administrator" : "Competitor"}</Chip>
+              </Head>
+              {data.admin && (
+                <>
+                  <p>
+                    Generate a single-use code and share it privately with your
+                    competitor.
+                  </p>
+                  <button onClick={() => action("invite", {}, "", setCode)}>
+                    Create invitation
+                  </button>
+                  {code && (
+                    <button onClick={() => navigator.clipboard.writeText(code)}>
+                      <FiCopy /> {code}
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
