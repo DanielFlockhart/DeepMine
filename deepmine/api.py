@@ -46,15 +46,20 @@ def password(s, salt):
     return hashlib.scrypt(s.encode(), salt=salt.encode(), n=16384, r=8, p=1).hex()
 
 
+def session_cookie():
+    # Firebase Hosting forwards only __session to a Cloud Run rewrite.
+    return "__session" if store.FIRESTORE_PROJECT else "dm"
+
+
 def identity(req, d):
-    session = d["sessions"].get(key(req.cookies.get("dm", "")))
+    session = d["sessions"].get(key(req.cookies.get(session_cookie(), "")))
     if not session or session[1] < time.time():
         raise HTTPException(401, "Please sign in")
     return session[0]
 
 
 def user(req: Request):
-    if not req.cookies.get("dm"):
+    if not req.cookies.get(session_cookie()):
         raise HTTPException(401, "Please sign in")
     with store.transaction() as d:
         return identity(req, d)
@@ -107,7 +112,7 @@ def login(data: Login, res: Response):
         d["sessions"] = {k: v for k, v in d["sessions"].items() if v[1] > time.time()}
         d["sessions"][key(token)] = [data.name, time.time() + 86400]
         res.set_cookie(
-            "dm",
+            session_cookie(),
             token,
             httponly=True,
             samesite="strict",
@@ -120,8 +125,10 @@ def login(data: Login, res: Response):
 @app.post("/api/logout")
 def logout(req: Request, res: Response):
     with store.transaction() as d:
-        d["sessions"].pop(key(req.cookies.get("dm", "")), None)
-    res.delete_cookie("dm")
+        d["sessions"].pop(key(req.cookies.get(session_cookie(), "")), None)
+    res.delete_cookie(
+        session_cookie(), secure=os.getenv("DM_HTTPS") == "1", httponly=True, samesite="strict"
+    )
 
 
 @app.post("/api/invite")
@@ -139,7 +146,7 @@ def cup(d, cid):
 
 
 def view(req):
-    if not req.cookies.get("dm"):
+    if not req.cookies.get(session_cookie()):
         raise HTTPException(401, "Please sign in")
     with store.transaction() as d:
         name = identity(req, d)

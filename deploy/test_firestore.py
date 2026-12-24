@@ -31,6 +31,7 @@ def test_signup_and_restart():
         assert not doc.get().exists
         r = c.post("/api/login", json=dict(credentials, invite="test-only-bootstrap"))
         assert r.is_success and "secure" in r.headers["set-cookie"].lower()
+        assert "__session" in c.cookies and "dm" not in c.cookies
         before = doc.get().update_time
         assert c.get("/api/state").json()["pollSeconds"] == 30
         assert doc.get().update_time == before
@@ -40,6 +41,7 @@ def test_signup_and_restart():
         assert c.post("/api/login", json=credentials).is_success
         assert c.get("/api/state").json()["admin"]
         assert c.post("/api/logout").is_success
+        assert "__session" not in c.cookies
         assert c.get("/api/state").status_code == 401
         guest = dict(credentials, name="Guest", invite=invite)
         assert c.post("/api/login", json=guest).is_success
