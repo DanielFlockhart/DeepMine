@@ -1,6 +1,7 @@
 "use client";
 import React, { useState as state, useEffect, useMemo } from "react";
 import {
+  FiBookOpen,
   FiGrid,
   FiBox,
   FiActivity,
@@ -20,6 +21,7 @@ import {
   FiCopy,
 } from "react-icons/fi";
 import { parse, stringify } from "yaml";
+import { Guide, useGuide } from "./Guide";
 import { World, skyline } from "./World";
 
 const tabs = [
@@ -33,7 +35,9 @@ const tabs = [
   "Rankings",
   "Infrastructure",
   "Settings",
+  "Documentation",
 ];
+const docsTab = tabs.length - 1;
 const icons = [
   FiGrid,
   FiFlag,
@@ -45,6 +49,7 @@ const icons = [
   FiAward,
   FiServer,
   FiSettings,
+  FiBookOpen,
 ];
 const landscape = skyline();
 const staticTour =
@@ -974,7 +979,7 @@ function Batch({ cup, data, action }: any) {
 
 export default function App() {
   const [data, load] = state<any>(),
-    [page, go] = state(0),
+    [tab, setTab] = state(0),
     [selected, select] = state(""),
     [notice, say] = state(""),
     [code, setCode] = state(""),
@@ -989,6 +994,17 @@ export default function App() {
       misses: 20,
     }),
     [kits, toggle] = state<number[]>([0]);
+  const guide = useGuide();
+  const page = guide.open ? docsTab : tab;
+  function go(next: number) {
+    if (next === docsTab) {
+      location.hash = "docs";
+      window.scrollTo(0, 0);
+      return;
+    }
+    guide.close();
+    setTab(next);
+  }
   const refresh = () =>
     (staticTour ? sample("state") : api("state"))
       .then(load)
@@ -1044,6 +1060,24 @@ export default function App() {
     </button>
   );
   if (data === undefined) return <Logo />;
+  if (!data && guide.open)
+    return (
+      <main className="guide-public">
+        <header className="between">
+          <Logo />
+          <button onClick={guide.signIn}>
+            Sign in <FiArrowRight />
+          </button>
+        </header>
+        <div className="content">
+          <div className="between">
+            <h1>Documentation</h1>
+            <span className="guide-version">Agent protocol v1</span>
+          </div>
+          <Guide signedIn={false} navigate={guide.signIn} />
+        </div>
+      </main>
+    );
   if (!data && staticTour)
     return (
       <main>
@@ -1067,6 +1101,8 @@ export default function App() {
               action(
                 "login",
                 Object.fromEntries(new FormData(e.currentTarget)),
+                "",
+                guide.afterLogin,
               );
             }}
           >
@@ -1095,6 +1131,10 @@ export default function App() {
               Explore demo
             </button>
           </form>
+          <a className="guide-access" href="#docs">
+            <FiBookOpen />
+            Competitor documentation
+          </a>
           {note}
         </section>
       </main>
@@ -1162,6 +1202,7 @@ export default function App() {
                     go(i);
                     say("");
                   }}
+                  aria-current={i === page ? "page" : undefined}
                   className={i === page ? "active" : ""}
                 >
                   <Icon />
@@ -1220,6 +1261,18 @@ export default function App() {
         <div className="content">
           <div className="between">
             <h1>{tabs[page]}</h1>
+            {guide.open && (
+              <span className="guide-version">Agent protocol v1</span>
+            )}
+            {(page === 2 || page === 3) && (
+              <a
+                className="guide-access"
+                href={page === 2 ? "#docs/upload" : "#docs/training"}
+              >
+                <FiBookOpen />
+                {page === 2 ? "Submission guide" : "Training guide"}
+              </a>
+            )}
             {data.admin && page === 0 && (
               <button className="primary" onClick={() => go(1)}>
                 <FiPlus /> New competition
@@ -1227,6 +1280,14 @@ export default function App() {
             )}
           </div>
           {note}
+          {guide.open && (
+            <Guide
+              cup={cup}
+              signedIn={!data.tour}
+              demo={data.tour}
+              navigate={go}
+            />
+          )}
           {page === 0 && (
             <>
               <div className="hero">
