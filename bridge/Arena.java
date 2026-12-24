@@ -36,6 +36,27 @@ public final class Arena {
         System.getProperty("dm.viewers", "").toLowerCase(Locale.ROOT).split(",")));
     static final Set<ServerPlayer> joined = Collections.newSetFromMap(new WeakHashMap<>());
     static long startAt;
+    static final int checkSeconds = Integer.getInteger("dm.spectatorCheck", 0);
+    static ServerPlayer observer;
+
+    // Only the operator's opt-in check can wait for or report on a real viewer.
+    static boolean loadedViewer(MinecraftServer server, ServerPlayer viewer){
+        return viewer != null && !(viewer instanceof EntityPlayerMPFake)
+            && server.usesAuthentication() && viewer.getUUID().version() == 4
+            && viewers.contains(viewer.getGameProfile().name().toLowerCase(Locale.ROOT))
+            && viewer.connection.hasClientLoaded() && viewer.isSpectator()
+            && viewer.level() == level && viewer.distanceToSqr(0,101,0) < 32*32;
+    }
+    static boolean watching(MinecraftServer server){
+        if(!server.getPlayerList().getPlayers().contains(observer) || !loadedViewer(server,observer))
+            return false;
+        for(ServerPlayer fighter:players){
+            if(!observer.hasLineOfSight(fighter) ||
+                observer.getLookAngle().dot(fighter.getEyePosition().subtract(observer.getEyePosition()).normalize())<0.6)
+                return false;
+        }
+        return true;
+    }
 
     static void spectators(MinecraftServer server) {
         for(ServerPlayer viewer : List.copyOf(server.getPlayerList().getPlayers())) {
@@ -123,7 +144,9 @@ public final class Arena {
             for(int y=b.get(1).getAsInt();y<=b.get(3).getAsInt();y++)
                 level.setBlock(new BlockPos(b.get(0).getAsInt(),100+y,b.get(2).getAsInt()),state,2);
         }
-        startAt=System.nanoTime()+Integer.getInteger("dm.join",0)*1000000000L;
+        int wait = checkSeconds > 0 ? checkSeconds : Integer.getInteger("dm.join",0);
+        startAt=System.nanoTime()+wait*1000000000L;
+        if(checkSeconds>0) System.out.println("DeepMine spectator check ready");
     }
     static void spawn(MinecraftServer server) throws IOException {
         carpet.CarpetSettings.allowSpawningOfflinePlayers=true;
@@ -208,6 +231,23 @@ public final class Arena {
             if(setup==null){launch(server);return;}
             spectators(server);
             if(startAt!=0){
+                if(checkSeconds>0 && observer==null){
+                    for(ServerPlayer viewer:server.getPlayerList().getPlayers()){
+                        if(loadedViewer(server,viewer)){
+                            observer=viewer;
+                            viewer.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+                                "DeepMine: Spectator confirmed. Red vs Blue starts in 4 seconds."));
+                            startAt=System.nanoTime()+4000000000L;
+                            break;
+                        }
+                    }
+                    if(observer==null && System.nanoTime()>=startAt){
+                        output.println(JSON.toJson(Map.of("error","No signed-in spectator joined in time")));
+                        close();
+                        return;
+                    }
+                    return;
+                }
                 if(System.nanoTime()<startAt)return;
                 startAt=0;
                 spawn(server);
@@ -238,6 +278,7 @@ public final class Arena {
             List<Object> entities=new ArrayList<>();
             for(Entity e:level.getAllEntities())if(!(e instanceof Player))entities.add(body(e));
             frame.put("entities",entities);
+            if(checkSeconds>0) frame.put("watching",watching(server));
             frame.put("changes",changes);
             frame.put("hits",hits);
             output.println(JSON.toJson(frame));

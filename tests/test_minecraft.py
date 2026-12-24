@@ -123,3 +123,23 @@ def test_spectator_listener(monkeypatch):
             job.result().close()
     with socket.socket() as sock:
         assert sock.connect_ex((host, port)) != 0
+
+
+def test_check_requires_real_viewer(monkeypatch):
+    monkeypatch.setenv("DM_SPECTATORS", "TestViewer")
+    with pytest.raises(RuntimeError, match="No signed-in spectator joined"):
+        Game(presets()[0], 14, Game.spectators(), check_seconds=2)
+
+
+def test_spectator_duel_has_real_hits():
+    from deepmine.spectator_check import decide
+
+    scenario = dict(presets()[0], distance=8, cover=0, ticks=1200)
+    with closing(Game(scenario, 14)) as game:
+        hits = 0
+        for _ in range(120):
+            frame = game.step([decide(obs, scenario) for obs in game.frame["observations"]])
+            hits += sum(bool(hit["credited"] and hit["amount"] > 0) for hit in frame["hits"])
+            assert all(frame["alive"])
+        assert hits and all(frame["damage"])
+        assert "watching" not in frame

@@ -157,7 +157,9 @@ class Game:
             raise RuntimeError("Invalid spectator port or join window")
         return dict(address=f"127.0.0.1:{port}", wait=wait)
 
-    def __init__(self, s, seed, spectators=None):
+    def __init__(self, s, seed, spectators=None, *, check_seconds=0):
+        if check_seconds and (not spectators or not 1 <= check_seconds <= 1800):
+            raise ValueError("Spectator check needs an online server and a 1-1800 second timeout")
         self.scenario = s
         self.blocks = terrain(s, seed)
         self.stack = contextlib.ExitStack()
@@ -214,6 +216,7 @@ spawn-protection=0
                     "-Dfabric.installer.server.gameJar=server.jar",
                     "-Ddm.viewers=" + (os.environ["DM_SPECTATORS"] if spectators else ""),
                     "-Ddm.join=" + str(spectators["wait"] if spectators else 0),
+                    f"-Ddm.spectatorCheck={check_seconds}",
                     f"-Ddm.port={sock.getsockname()[1]}",
                     "-jar",
                     "fabric-server-launch.jar",
@@ -239,9 +242,11 @@ spawn-protection=0
                     if p.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError("Minecraft startup failed, see server.log")
             self.stack.enter_context(conn)
-            conn.settimeout(180 + (spectators["wait"] if spectators else 0))
+            conn.settimeout(180 + check_seconds + (spectators["wait"] if spectators else 0))
             self.file = self.stack.enter_context(conn.makefile("rwb"))
             self.frame = self.request(dict(scenario=s, blocks=self.blocks, commands=commands(s)))
+            if "error" in self.frame:
+                raise RuntimeError(self.frame["error"])
             catalog = self.frame.pop("catalog")
             (ROOT / "catalog.json").write_text(json.dumps(catalog))
             if any(i["id"] not in catalog for i in s["inventory"].values()):

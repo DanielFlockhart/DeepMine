@@ -80,6 +80,18 @@ On your own Linux worker set DM_SPECTATORS to a comma-separated list of Minecraf
 
 Use Java Edition 26.4.1 and Direct Connection to 127.0.0.1:25565 on that worker. For remote access, first run ssh -N -L 25565:127.0.0.1:25565 user@worker on the spectator computer. Never forward the game port publicly. For Batch, enter approved account names at launch. With spectators enabled, the admin sees an operator tunnel command on the competition during training. Use it on a machine with gcloud, IAP TCP forwarding and SSH access to that VM. The VPC must already permit IAP to SSH. Use the tunnel on the operator machine only. Never grant contestants shell access. Batch allows 90 seconds per fixture for joining. Leave the field empty for browser viewing only.
 
+#### Verify a signed-in spectator
+
+After installing the bridge and accepting the Minecraft EULA, run the following on an idle worker. Replace YourJavaName with the account name you use in Java Edition.
+
+```sh
+python -m deepmine.spectator_check YourJavaName --timeout 600
+```
+
+Open **Multiplayer** in Java Edition 26.4.1. Use **Direct Connection** to join 127.0.0.1:25565 on the same computer or through the private tunnel above. The server waits for the named, authenticated player to finish loading. Leave the camera facing both players for about ten seconds. The duel starts automatically four seconds after the player loads.
+
+The check records the result in DM_DATA/spectator-check.json (default .local/data/spectator-check.json) and shuts down. A pass requires the same real player in spectator mode with both fighters in view for at least 60 consecutive ticks including a credited hit. A server list ping, fake player or empty server cannot pass. This checks the server's view of the camera. A person still needs to confirm rendering on their screen. The check uses its own temporary world and requires no cloud VM.
+
 ### On-demand Google Cloud workers
 
 An administrator can open **Competitions**, choose **Run on Google Cloud**, select hardware and set a maximum duration in minutes. Review the EULA and charges for each job. The timer covers the entire task, including setup, all training and both sides of every match. For a first test try two starter agents, one scenario, one seed and 180 seconds per entrant. Confirm the job appears in [Batch](https://console.cloud.google.com/batch/jobs?project=deepmine-67959). GPU availability depends on regional quota and capacity. The time limit is not a spending cap.
