@@ -31,7 +31,7 @@ public final class Arena {
     static float[] damage=new float[2],before=new float[2];
     static boolean[][] held=new boolean[2][3];
     static int age=0,step=0;
-    static boolean ready=false;
+    static boolean ready=false, finished=false;
     static final Set<String> viewers = new HashSet<>(Arrays.asList(
         System.getProperty("dm.viewers", "").toLowerCase(Locale.ROOT).split(",")));
     static final Set<ServerPlayer> joined = Collections.newSetFromMap(new WeakHashMap<>());
@@ -227,7 +227,7 @@ public final class Arena {
     }
     public static void tick(MinecraftServer server){
         try{
-            if(++age<5)return;
+            if(finished || ++age<5)return;
             if(setup==null){launch(server);return;}
             spectators(server);
             if(startAt!=0){
@@ -285,7 +285,21 @@ public final class Arena {
             changes.clear();
             hits.clear();
             heard.forEach(List::clear);
-            JsonArray actions=receive().getAsJsonArray("actions");
+            JsonObject response=receive();
+            String lobby=System.getProperty("dm.lobby","");
+            if(response.has("returnToLobby") && !lobby.isEmpty()){
+                finished=true;
+                boolean sent=false;
+                for(ServerPlayer viewer:server.getPlayerList().getPlayers()){
+                    if(joined.contains(viewer) && viewer.isSpectator()){
+                        viewer.connection.send(new net.minecraft.network.protocol.common.ClientboundTransferPacket(lobby,25565,Map.of()));
+                        sent=true;
+                    }
+                }
+                output.println(JSON.toJson(Map.of("sent",sent)));
+                return;
+            }
+            JsonArray actions=response.getAsJsonArray("actions");
             for(int i=0;i<2;i++)act(i,actions.get(i).getAsJsonObject());
             step++;
         }catch(Exception ex){close();throw new IllegalStateException(ex);}

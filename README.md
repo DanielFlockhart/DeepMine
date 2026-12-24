@@ -76,6 +76,8 @@ The API stores the source by SHA-256. The worker checks it again, mounts it read
 
 ### Watch in Minecraft
 
+For a permanent Java address, see [Deploy the Minecraft lobby](deploy/LOBBY.md). Administrators can list open competitions there and launch them with named spectators on Batch. Join the lobby shown under **Watch**, then use `/trigger schedule` or `/trigger watch`. The following private connection instructions apply to unlisted events.
+
 On your own Linux worker set DM_SPECTATORS to a comma-separated list of Minecraft Java account names in .env. Reserve Red and Blue for the agents. Optional settings are DM_SPECTATOR_PORT=25565 and DM_JOIN_SECONDS=30 (0 to 120). Restart the worker. Only finals use the named port and online authentication. Players join in spectator mode, start above the arena and are excluded from observations. Each fixture starts a fresh server. Reconnect for the next match.
 
 Use Java Edition 26.4.1 and Direct Connection to 127.0.0.1:25565 on that worker. For remote access, first run ssh -N -L 25565:127.0.0.1:25565 user@worker on the spectator computer. Never forward the game port publicly. For Batch, enter approved account names at launch. With spectators enabled, the admin sees an operator tunnel command on the competition during training. Use it on a machine with gcloud, IAP TCP forwarding and SSH access to that VM. The VPC must already permit IAP to SSH. Use the tunnel on the operator machine only. Never grant contestants shell access. Batch allows 90 seconds per fixture for joining. Leave the field empty for browser viewing only.

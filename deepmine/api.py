@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import Field, StrictBool, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
-from . import artifacts, cloud, store, tour
+from . import artifacts, cloud, lobby, store, tour
 from .rules import Cup, Name, Scenario, Strict, presets, standings
 
 app = FastAPI(title="DeepMine")
@@ -156,6 +156,7 @@ def view(req):
         raw = json.loads(json.dumps(d["cups"]))
         is_admin = d["users"][name]["admin"]
         for c in raw.values():
+            c.pop("relay", None)
             if c["phase"] != "Finished":
                 c.pop("secret", None)
             if not is_admin:
@@ -181,6 +182,7 @@ def view(req):
             )
             if store.FIRESTORE_PROJECT
             else 0,
+            lobby=lobby.host(),
             uploads=artifacts.available(),
             cloud=cloud.options() if is_admin else {},
             batchMinutes=cloud.limit() if is_admin else 0,
@@ -311,6 +313,8 @@ def start(cid: str, _=Depends(admin)):
         c = cup(d, cid)
         if c.get("cloud"):
             raise HTTPException(409, "Resume via Google Batch")
+        if c.get("listed"):
+            raise HTTPException(409, "Unlist the competition or use Google Batch")
         queue(c)
 
 
@@ -324,6 +328,28 @@ def queue(c):
         raise HTTPException(
             409, "Need an open competition with at least two entrants or a paused run"
         )
+
+
+@app.get("/api/lobby/directory")
+def lobby_directory(req: Request):
+    lobby.authorize(req.headers.get("x-deepmine-lobby", ""))
+    with store.transaction() as d:
+        return lobby.directory(d["cups"])
+
+
+class Listing(Strict):
+    listed: StrictBool
+
+
+@app.post("/api/cups/{cid}/listing")
+def listing(cid: str, data: Listing, _=Depends(admin)):
+    if not lobby.host():
+        raise HTTPException(409, "Configure the lobby first")
+    with store.transaction() as d:
+        c = cup(d, cid)
+        if c["phase"] != "Open":
+            raise HTTPException(409, "Listings lock when queued")
+        c["listed"] = data.listed
 
 
 class Launch(Strict):
@@ -351,6 +377,7 @@ def launch(cid: str, data: Launch, _=Depends(admin)):
         try:
             cloud.reserve(c, data.profile, data.minutes, data.viewers)
             c.pop("tunnel", None)
+            c.pop("relay", None)
             config = c["cloud"]
             cloud.specification(cid, config)
         except ValueError as exc:

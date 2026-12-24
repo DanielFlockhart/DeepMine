@@ -16,5 +16,9 @@ def temp(tmp_path, monkeypatch):
         "DM_WORKER_IMAGE",
         "DM_SPECTATORS",
         "DM_GPU",
+        "DM_LOBBY_IP",
+        "DM_ARENA_IP",
+        "DM_LOBBY_NAMES",
+        "DM_LOBBY_SUB",
     ]:
         monkeypatch.delenv(variable, raising=False)

@@ -3,13 +3,14 @@ import hashlib
 import io
 import json
 import stat
+import time
 import zipfile
 
 import pytest
 from fastapi.testclient import TestClient
 from google.api_core.exceptions import NotFound
 
-from deepmine import artifacts, cloud, hardware, store, worker
+from deepmine import artifacts, cloud, hardware, lobby, store, worker
 from deepmine.api import app
 from deepmine.game import Game
 from deepmine.rules import presets
@@ -182,6 +183,8 @@ def test_cloud_launch_limits(console, monkeypatch):
     assert a.post(launch, json=body).is_success
     assert a.post(launch, json=body).status_code == 409
     task = sent[0]["taskGroups"][0]["taskSpec"]
+    assert "network" not in sent[0]["allocationPolicy"]
+    assert "DM_LOBBY_IP" not in task["environment"]["variables"]
     assert task["maxRetryCount"] == 0 and task["maxRunDuration"] == "900s"
     assert task["environment"]["variables"]["DM_GPU"] == "0,1"
     assert task["environment"]["variables"]["DM_SPECTATORS"] == "Spectator1"
@@ -202,3 +205,82 @@ def local_storage():
             yield d
     finally:
         store.FIRESTORE_PROJECT = project
+
+
+def test_lobby_directory_access(console, monkeypatch):
+    a, b, url = console
+    listing = url + "/listing"
+    endpoint = "/api/lobby/directory"
+    assert a.post(listing, json={"listed": True}).status_code == 409
+    monkeypatch.setenv("DM_LOBBY_IP", "192.0.2.2")
+    monkeypatch.setenv("DM_LOBBY_SUB", "123")
+    monkeypatch.setenv("DM_FIRESTORE_PROJECT", "test")
+    assert b.post(listing, json={"listed": True}).status_code == 403
+    assert a.get(endpoint).status_code == 403
+    header = {"x-deepmine-lobby": "Bearer test-token"}
+    claims = {"sub": "other", "exp": time.time() + 300}
+
+    def verify(token, aud):
+        assert token == "test-token" and aud == "https://test.web.app/deepmine-lobby"
+        return claims
+
+    monkeypatch.setattr(lobby, "verified", verify)
+    assert a.get(endpoint, headers=header).status_code == 403
+    claims.update(sub="123", exp=0)
+    assert a.get(endpoint, headers=header).status_code == 403
+    claims["exp"] = time.time() + 300
+    assert a.get(endpoint, headers=header).json() == {"events": [], "live": None}
+    assert a.post(listing, json={"listed": True}).is_success
+    assert a.get(endpoint, headers=header).json() == {
+        "events": [dict(title="duel", phase="Open")],
+        "live": None,
+    }
+    assert a.post(url + "/start").status_code == 409
+    with store.transaction() as d:
+        c = d["cups"][url.split("/")[-1]]
+        c.update(
+            phase="Finals",
+            fixtures=[dict(style=0, sides=["admin", "guest"])],
+            live=0,
+            cloud=dict(lobby=True, viewers="Watcher"),
+            relay=dict(ip="10.81.0.5", seen=time.time(), round=0),
+        )
+    assert a.post(listing, json={"listed": False}).status_code == 409
+    assert "10.81.0.5" not in a.get("/api/state").text
+    assert "Watcher" not in b.get("/api/state").text
+    assert a.get(endpoint, headers=header).json() == dict(
+        events=[dict(title="duel", phase="Finals")],
+        live=dict(title="duel", round=1, address="10.81.0.5"),
+    )
+    c["relay"]["seen"] -= 30
+    assert lobby.directory({"x": c})["live"] is None
+    c["relay"].update(seen=time.time(), round=1)
+    assert lobby.directory({"x": c})["live"] is None
+    c["relay"]["round"] = 0
+    c["fixtures"][0]["winner"] = None
+    assert lobby.directory({"x": c})["live"] is None
+
+
+def test_listed_worker(monkeypatch):
+    monkeypatch.setenv("DM_LOBBY_IP", "192.0.2.2")
+    monkeypatch.setenv("DM_LOBBY_NAMES", "Watcher,Player2")
+    monkeypatch.setenv("DM_BUCKET", "test")
+    monkeypatch.setenv("DM_BATCH_PROFILES", "cpu")
+    monkeypatch.setenv(
+        "DM_WORKER_IMAGE", "europe-west2-docker.pkg.dev/test/deepmine/dashboard@sha256:" + "a" * 64
+    )
+    monkeypatch.setattr(store, "FIRESTORE_PROJECT", "test")
+    cup = dict(id="cup", listed=True, entries={})
+    for viewers in ("", "Other", "Watcher,Red", "*"):
+        with pytest.raises(ValueError):
+            cloud.reserve(cup, "cpu", 10, viewers)
+    cloud.reserve(cup, "cpu", 10, "watcher")
+    spec = cloud.specification("cup", cup["cloud"])
+    assert spec["allocationPolicy"]["network"]["networkInterfaces"] == [
+        dict(
+            network="projects/test/global/networks/deepmine-arenas",
+            subnetwork="projects/test/regions/europe-west2/subnetworks/deepmine-arenas",
+        )
+    ]
+    env = spec["taskGroups"][0]["taskSpec"]["environment"]["variables"]
+    assert env["DM_LOBBY_IP"] == "192.0.2.2" and env["DM_SPECTATORS"] == "watcher"

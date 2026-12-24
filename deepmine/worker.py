@@ -17,7 +17,7 @@ import time
 import traceback
 from pathlib import Path
 
-from . import artifacts, hardware, store
+from . import artifacts, hardware, lobby, store
 from .game import GAME, Action, Game, practice
 from .rules import lock, outcome
 from .store import ROOT, transaction
@@ -336,7 +336,16 @@ def fight(c, index, game_type=Game, agent_type=Agent):
         (ROOT / c["id"]).mkdir(parents=True, exist_ok=True)
         spectators = Game.spectators() if game_type is Game else None
         if spectators:
-            update(c["id"], spectator=spectators)
+            if c.get("cloud", {}).get("lobby"):
+                update(
+                    c["id"],
+                    spectator=dict(address=lobby.host(), wait=spectators["wait"], lobby=True),
+                    relay=dict(
+                        ip=lobby.arena_ip(os.environ["DM_ARENA_IP"]), round=index, seen=time.time()
+                    ),
+                )
+            else:
+                update(c["id"], spectator=spectators)
         game = game_type(s, seed, spectators) if spectators else game_type(s, seed)
         stack.callback(game.close)
         hardware.assert_idle(c.get("profile", {}).get("devices", []))
@@ -387,6 +396,8 @@ def fight(c, index, game_type=Game, agent_type=Agent):
             record(t + 1, actions=actions, wallMs=timings)
             if not all(game.frame["alive"]):
                 break
+        if spectators and c.get("cloud", {}).get("lobby"):
+            game.return_viewers()
         recorder.finish()
         damage = game.frame["damage"]
         winner, reason = outcome(game.frame["alive"], damage, forfeits)
@@ -459,7 +470,7 @@ def run(c):
         f["recording"] = secrets.token_hex(8)
         update(cid, live=index, fixtures=c["fixtures"], spectator=None)
         fight(c, index)
-        update(cid, fixtures=c["fixtures"])
+        update(cid, fixtures=c["fixtures"], relay=None, spectator=None)
     update(cid, phase="Finished", live=None, spectator=None)
 
 
@@ -489,6 +500,10 @@ def main():
             with contextlib.suppress(store.StateConflict):
                 with transaction() as d:
                     d["worker"] = dict(**info, lastSeen=time.time())
+                    if target:
+                        active = d["cups"].get(target, {})
+                        if active.get("relay") and active.get("cloud", {}).get("job") == job:
+                            active["relay"]["seen"] = time.time()
             time.sleep(5)
 
     target = os.getenv("DM_CUP_ID")

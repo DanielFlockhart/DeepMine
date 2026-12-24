@@ -575,9 +575,15 @@ function Watch({ cup, index, tour }: any) {
       {cup.spectator && cup.live === index && (
         <p>
           Minecraft Java 26.4.1 - Connect to{" "}
-          <code>{cup.spectator.address}</code> on the worker or through an SSH
-          tunnel. Approved players have {cup.spectator.wait}s to join before the
-          duel.
+          <code>{cup.spectator.address}</code>{" "}
+          {cup.spectator.lobby ? (
+            <>
+              and use <code>/trigger watch</code> in the lobby.
+            </>
+          ) : (
+            "on the worker or through an SSH tunnel."
+          )}{" "}
+          Approved players have {cup.spectator.wait}s to join before the duel.
         </p>
       )}
       {error}
@@ -919,16 +925,25 @@ function Batch({ cup, data, action }: any) {
         </div>
         <p>
           <label>
-            Minecraft spectators (optional)
+            {cup.listed
+              ? "Minecraft spectators (required)"
+              : "Minecraft spectators (optional)"}
             <input
               name="viewers"
+              required={!!cup.listed}
               maxLength={255}
               defaultValue={cup.cloud?.viewers || ""}
               placeholder="Comma-separated account names"
             />
           </label>
-          Allow 90 seconds per duel for joining. Requires operator SSH access
-          through Google IAP. Leave blank for browser viewing only.
+          {cup.listed ? (
+            <>
+              Listed finals give these players 90 seconds to join from the lobby
+              at <code>{data.lobby}</code>. Only enter approved lobby names.
+            </>
+          ) : (
+            "Allow 90 seconds per duel for joining. Requires operator SSH access through Google IAP. Leave blank for browser viewing only."
+          )}
         </p>
         <p>
           <label>
@@ -1299,6 +1314,29 @@ export default function App() {
                       "Waiting for submissions"}
                   </p>
                   {c.error && <p>{c.error}</p>}
+                  {c.listed && <Chip>Listed in Minecraft</Chip>}
+                  {data.admin && data.lobby && c.phase === "Open" && (
+                    <button
+                      onClick={() => {
+                        if (
+                          !c.listed &&
+                          !confirm(
+                            "Show the competition name and phase in the Minecraft lobby? Only named spectators can watch finals.",
+                          )
+                        )
+                          return;
+                        action(
+                          "cups/" + c.id + "/listing",
+                          { listed: !c.listed },
+                          c.listed ? "Removed from lobby" : "Listed in lobby",
+                        );
+                      }}
+                    >
+                      {c.listed
+                        ? "Remove from lobby"
+                        : "List in Minecraft lobby"}
+                    </button>
+                  )}
                   {data.admin && <Batch cup={c} data={data} action={action} />}
                   <div className="buttons">
                     <button
@@ -1311,6 +1349,7 @@ export default function App() {
                     </button>
                     {data.admin &&
                       !c.cloud &&
+                      !c.listed &&
                       ["Open", "Paused"].includes(c.phase) && (
                         <button
                           className="primary"
@@ -1454,6 +1493,32 @@ export default function App() {
             <Progress key={cup.id} entry={entry} cup={cup} />
           )}
           {page === 4 && <Studio data={data} action={action} />}
+          {page === 5 && data.lobby && (
+            <section>
+              <Head title="Minecraft lobby">
+                <Chip>Java 26.4.1</Chip>
+              </Head>
+              <p>
+                Join <code>{data.lobby}:25565</code> with an approved account.
+                Use <code>/trigger schedule</code> to browse competitions or{" "}
+                <code>/trigger watch</code> to enter a live final. Match access
+                is by player name.
+              </p>
+              <button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(data.lobby + ":25565");
+                    say("Lobby address copied");
+                  } catch {
+                    say("Copy the address above");
+                  }
+                }}
+              >
+                <FiCopy />
+                Copy address
+              </button>
+            </section>
+          )}
           {page === 5 &&
             cup &&
             (cup.live != null && cup.phase === "Finals" ? (

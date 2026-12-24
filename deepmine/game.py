@@ -16,6 +16,7 @@ from pathlib import Path
 
 from pydantic import Field
 
+from . import lobby
 from .rules import Strict
 from .store import ROOT
 
@@ -190,10 +191,14 @@ class Game:
             sock.bind(("127.0.0.1", 0))
             sock.listen()
             sock.settimeout(1)
-            (path / "server.properties").write_text(f"""server-ip=127.0.0.1
+            self.lobby = lobby.host() if spectators and os.getenv("DM_ARENA_IP") else None
+            bind = lobby.arena_ip(os.environ["DM_ARENA_IP"]) if self.lobby else "127.0.0.1"
+            (path / "server.properties").write_text(f"""server-ip={bind}
+accepts-transfers={str(bool(self.lobby)).lower()}
 server-port={spectators["address"].split(":")[1] if spectators else 0}
 online-mode={str(bool(spectators)).lower()}
 gamemode=spectator
+hide-online-players=true
 enable-rcon=false
 enable-query=false
 enable-command-block=false
@@ -214,6 +219,7 @@ spawn-protection=0
                     "java",
                     "-Xmx3G",
                     "-Dfabric.installer.server.gameJar=server.jar",
+                    "-Ddm.lobby=" + (self.lobby or ""),
                     "-Ddm.viewers=" + (os.environ["DM_SPECTATORS"] if spectators else ""),
                     "-Ddm.join=" + str(spectators["wait"] if spectators else 0),
                     f"-Ddm.spectatorCheck={check_seconds}",
@@ -263,6 +269,13 @@ spawn-protection=0
     def step(self, actions):
         self.frame = self.request(dict(actions=actions))
         return self.frame
+
+    def return_viewers(self):
+        if self.lobby:
+            with contextlib.suppress(OSError, ValueError):
+                self.file.flush()
+                if self.request({"returnToLobby": True}).get("sent"):
+                    time.sleep(1)
 
     def close(self):
         self.stack.close()

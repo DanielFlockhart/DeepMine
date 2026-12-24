@@ -7,7 +7,7 @@ import time
 from functools import cache
 from pathlib import Path
 
-from . import store
+from . import lobby, store
 
 MACHINES = {
     "cpu": ("e2-standard-4", 0),
@@ -46,9 +46,12 @@ def reserve(c, profile, minutes, viewers=""):
         for name in viewers.split(",")
     ):
         raise ValueError("Use comma-separated Minecraft names. Red and Blue are reserved.")
+    if c.get("listed"):
+        lobby.validate_viewers(viewers)
     job = f"dm-{c['id']}-{secrets.token_hex(4)}"
     c["cloud"] = dict(
         job=job,
+        lobby=bool(c.get("listed")),
         viewers=viewers,
         profile=profile,
         minutes=minutes,
@@ -87,11 +90,24 @@ def specification(cid, config):
         maxRetryCount=0,
         maxRunDuration=f"{config['minutes'] * 60}s",
     )
+    network = {}
+    if config.get("lobby"):
+        lobby.validate_viewers(config["viewers"])
+        env["DM_LOBBY_IP"] = lobby.host()
+        network = dict(
+            networkInterfaces=[
+                dict(
+                    network=f"projects/{project}/global/networks/{lobby.NETWORK}",
+                    subnetwork=f"projects/{project}/regions/{region()}/subnetworks/{lobby.NETWORK}",
+                )
+            ]
+        )
     return dict(
         taskGroups=[dict(taskCount="1", parallelism="1", taskSpec=task)],
         allocationPolicy=dict(
             instances=[dict(policy=policy, installGpuDrivers=bool(count))],
             serviceAccount={"email": address},
+            **({"network": network} if network else {}),
         ),
         labels={"competition": cid},
         logsPolicy={"destination": "CLOUD_LOGGING"},
