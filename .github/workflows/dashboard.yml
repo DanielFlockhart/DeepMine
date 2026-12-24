@@ -37,16 +37,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
       - name: Test against a disposable Firestore emulator
         env:
           FIREBASE_EMULATORS_PATH: ${{ runner.temp }}/emulators
         run: |
-          export JAVA_HOME="$JAVA_HOME_21_X64"
           npx --yes firebase-tools@16.0.1 setup:emulators:firestore
           "$JAVA_HOME/bin/java" -jar "$FIREBASE_EMULATORS_PATH"/cloud-firestore-emulator-*.jar --host 127.0.0.1 --port 8982 &
           emulator=$!
           trap 'kill "$emulator" || true' EXIT
-          curl -fsS --retry 45 --retry-connrefused --retry-delay 1 http://127.0.0.1:8982/
+          for _ in {1..45}; do
+            kill -0 "$emulator"
+            if curl -fs http://127.0.0.1:8982/; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8982/
           docker run --rm --network host -e FIRESTORE_EMULATOR_HOST=127.0.0.1:8982 \
             -v "$PWD/deploy:/app/deploy:ro" deepmine-dashboard python -m pytest -q deploy/test_firestore.py
       - name: Export the public sample tournament
