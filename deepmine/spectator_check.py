@@ -2,29 +2,14 @@
 
 import argparse
 import json
-import math
 import os
 from contextlib import closing
 from datetime import datetime, timezone
 
-from .game import Action, Game
+from .game import Game
+from .protocol import Action, player_view, spar
 from .rules import presets
 from .store import ROOT
-
-
-def decide(obs, scenario):
-    me = obs["self"]
-    target = next((e for e in obs["visible"] if e["type"] == "player"), None)
-    if not target:
-        return Action(yaw=12).checked(scenario)
-    x, _, z = [a - b for a, b in zip(target["pos"], me["pos"])]
-    distance = math.hypot(x, z)
-    yaw = (math.degrees(math.atan2(-x, z)) - me["yaw"] + 180) % 360 - 180
-    return Action(
-        forward=float(distance > 1.9),
-        yaw=max(-90, min(90, yaw)),
-        attack=distance < 2.9 and me["cooldown"] > 0.93,
-    ).checked(scenario)
 
 
 def check(game, scenario):
@@ -32,7 +17,7 @@ def check(game, scenario):
     for tick in range(1, scenario["ticks"] + 1):
         # Count only a continuous view of both players that includes a real hit.
         previous = game.frame["watching"]
-        frame = game.step([decide(obs, scenario) for obs in game.frame["observations"]])
+        frame = game.step([spar(player_view(game.frame, i)) for i in range(2)])
         if previous and frame["watching"]:
             streak += 1
             hits += sum(bool(hit["credited"] and hit["amount"] > 0) for hit in frame["hits"])
@@ -74,7 +59,7 @@ def main():
             for _ in range(60):
                 if not all(game.frame["alive"]):
                     break
-                game.step([Action().checked(scenario)] * 2)
+                game.step([Action().checked()] * 2)
     except RuntimeError as exc:
         result.update(verified=False, error=str(exc))
     finally:

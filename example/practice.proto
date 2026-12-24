@@ -2,5 +2,7 @@ syntax = "proto3";
 package deepmine;
 import "google/protobuf/struct.proto";
 service Practice {
+  // v2 input is {"reset": index} or {"action": controls} for the current player.
+  // Returns observation and done. Only the final response also includes result.
   rpc Play(google.protobuf.Struct) returns (google.protobuf.Struct);
 }

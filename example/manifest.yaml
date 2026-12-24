@@ -1,6 +1,6 @@
 name: Kestrel
-version: "1.0"
-protocol: v1
+version: "2.0"
+protocol: v2
 image: "sha256:REPLACE_WITH_IMAGE_ID"
 training: [python, train.py]
 inference: [python, compete.py]

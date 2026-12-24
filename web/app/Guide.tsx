@@ -15,6 +15,7 @@ import {
   FiAlertCircle,
 } from "react-icons/fi";
 import {
+  type Screen,
   checkAction,
   controls,
   formatType,
@@ -494,6 +495,22 @@ function QuickStart({ cup, signedIn, navigate, demo }: Props) {
         </div>
       </div>
       {cup && <Rules cup={cup} demo={demo} />}
+      <details>
+        <summary>Updating an older agent to v2</summary>
+        <p>
+          Download a fresh starter and replace your SDK. Read the player screen
+          instead of world and entity records. Send integer mouse counts in
+          place of yaw and pitch, use number keys 1–9, and open the inventory
+          for storage swaps. Use jump to deploy elytra. Remove the tick field.
+          Practice now accepts a single action.
+        </p>
+        <p>
+          Repackage your ZIP or set <code>protocol: v2</code> in the updated
+          Docker manifest and resubmit while entries are open. Old entries
+          cannot run. For a locked v1 competition, ask the organiser to create a
+          new one.
+        </p>
+      </details>
       <h3>Enter a competition</h3>
       <ol>
         <li>
@@ -628,7 +645,7 @@ function Training() {
             [
               "/practice/scenarios.json",
               "read-only",
-              "Ordered JSON list of the selected styles with kits, terrain, initial conditions and rules.",
+              "Ordered JSON array of style names. The first name has scenario index 0.",
             ],
             [
               "/practice/game.sock",
@@ -693,45 +710,61 @@ function Training() {
       </Topic>
       <Topic id="practice">
         <p>
-          Call <code>Practice().reset(scenario=0, seed=7)</code> to start the
-          first style in a fresh world. Each reset replaces the previous world.
-          A reset can take several seconds. Only one request can run at a time.
+          Call <code>Practice().reset(scenario=0)</code> to start the first
+          style. The server chooses a fresh seed and runs a sparring opponent.
+          You control just your player. A reset replaces the previous world and
+          can take several seconds. Only one request runs at a time.
         </p>
         <Code
           title="train.py · small practice example"
           text={trainingExample}
         />
         <p>
-          Each <code>step(left, right)</code> advances one tick. You control
-          both sides and can supply an empty object for a neutral opponent. Use
-          the <a href="#docs/outputs">same controls as finals</a> without{" "}
-          <code>tick</code>. Track your step count and stop at your chosen
-          horizon or when either player dies.
+          Each <code>step(action)</code> advances one game tick. Send the{" "}
+          <a href="#docs/outputs">same controls as in finals</a>. The other
+          fighter has its own restricted view and uses a simple melee policy.
         </p>
         <h3>What practice returns</h3>
+        <Fields
+          label="Practice response"
+          rows={[
+            [
+              "observation",
+              "object",
+              <>
+                Your <a href="#docs/inputs">player screen</a>. Pass this object
+                to the same policy you use in finals.
+              </>,
+            ],
+            [
+              "done",
+              "boolean",
+              "True after an elimination or the scenario tick limit. Reset before taking another step.",
+            ],
+            [
+              "result",
+              "string",
+              "Only on the last step. Win, loss or draw, written in lowercase.",
+            ],
+          ]}
+        />
         <p>
-          The frame contains <code>observations[0]</code> and{" "}
-          <code>observations[1]</code> without the finals timing fields. It also
-          includes full <code>players</code>, other <code>entities</code>,{" "}
-          <code>alive</code> flags, cumulative <code>damage</code>, block{" "}
-          <code>changes</code> and recent <code>hits</code>. You can use this
-          extra information to design rewards. Your finals policy only receives
-          its own observation.
+          For rewards, try the final outcome, the change in your own health or
+          how well you kept a visible fighter near the crosshair. The API
+          withholds opponent state, hit records, damage totals and world data.
         </p>
         <details>
           <summary>Use gRPC without the Python SDK</summary>
           <p>
             Connect to <code>unix:/practice/game.sock</code> with the unary
             method <code>/deepmine.Practice/Play</code>. Requests and replies
-            use <code>google.protobuf.Struct</code>. Send a reset first, then
-            one request with exactly two actions per step. Scenario indexes
-            start at zero.
+            use <code>google.protobuf.Struct</code>. Send a zero-based scenario
+            index first, then a single action per request. Extra fields,
+            including a seed or second action, are rejected.
           </p>
           <Code
             title="Two consecutive request bodies"
-            text={
-              '{"reset":0,"seed":7}\n{"actions":[{"forward":1},{"strafe":0.5}]}'
-            }
+            text={'{"reset":0}\n{"action":{"forward":1,"mouseX":12}}'}
           />
         </details>
       </Topic>
@@ -755,8 +788,8 @@ function Finals() {
         </li>
         <li>
           Keep the process alive. Read one JSON observation per line from stdin.
-          Return one JSON object on stdout with the same integer{" "}
-          <code>tick</code> and your controls.
+          Write one JSON object to stdout with only your controls. The order of
+          the lines pairs each reply to its observation.
         </li>
         <li>
           Flush immediately and repeat until stdin closes. The worker merges
@@ -774,7 +807,7 @@ function Finals() {
       </p>
       <p className="guide-note">
         The decision window includes receiving the observation and sending your
-        reply. A late, malformed or wrong-tick reply counts as a miss. A missed
+        reply. Late, malformed or invalid controls count as a miss. A missed
         turn uses neutral controls unless it ends the duel. A late line can also
         cost the next decision while the worker discards it. Misses accumulate
         across the duel. Reaching the limit, failing the handshake or losing the
@@ -786,27 +819,21 @@ function Finals() {
 
 const frame = JSON.stringify(observation);
 const formattedFrame = JSON.stringify(observation, null, 2);
-const exampleReply = JSON.stringify({
-  tick: observation.tick,
-  forward: 1,
-  sprint: true,
-  slot: 0,
-});
+const exampleReply = JSON.stringify({ forward: 1, mouseX: 12, slot: 1 });
 
 function Inputs() {
+  const { view, hud, sounds } = observation;
   return (
     <Topic id="inputs">
       <p>
-        Each input is a structured view of the world, with no video or raw
-        audio. Here is a real Sword observation from a 600-tick duel. The
-        opponent is about 3.34 blocks ahead. The agent could close the gap by
-        moving forward.
+        Your agent gets a simplified first-person screen in practice and finals.
+        The server approximates visible shapes, HUD indicators and a few sounds.
+        It does not render Minecraft client pixels, textures, lighting or raw
+        audio.
       </p>
       <div className="guide-sample">
         <div className="guide-bar">
-          <span>
-            Tick {observation.tick} · {observation.remaining} remaining
-          </span>
+          <span>Sword · play screen</span>
           <a
             href={
               "data:application/json;charset=utf-8," +
@@ -818,18 +845,81 @@ function Inputs() {
             Full JSON
           </a>
         </div>
+        <div className="guide-projection">
+          <svg
+            viewBox="0 0 33 19"
+            role="img"
+            aria-label="Recorded Sword view. A fighter is centred on the crosshair, with the arena floor below."
+          >
+            <rect width="33" height="19" fill="#192b3d" />
+            {view.map((row, y) => (
+              <g key={y}>
+                {[...row].map((cell, x) =>
+                  cell === "." ? null : (
+                    <rect
+                      key={x}
+                      x={x}
+                      y={y}
+                      width="1"
+                      height="1"
+                      fill={cell === "P" ? "#b0f790" : "#486481"}
+                    />
+                  ),
+                )}
+              </g>
+            ))}
+            <path d="M0 0H33V19H0Z" fill="url(#guide-grid)" />
+            <defs>
+              <pattern
+                id="guide-grid"
+                width="1"
+                height="1"
+                patternUnits="userSpaceOnUse"
+              >
+                <path
+                  d="M1 0H0V1"
+                  fill="none"
+                  stroke="#0a111c"
+                  strokeWidth=".07"
+                />
+              </pattern>
+            </defs>
+            <path
+              d="M15.5 9.5h2M16.5 8.5v2"
+              stroke="#101b26"
+              strokeWidth=".46"
+            />
+            <path d="M15.5 9.5h2M16.5 8.5v2" stroke="#fff" strokeWidth=".19" />
+          </svg>
+          <div className="guide-legend">
+            <strong>33 × 19 view</strong>
+            <span>
+              <code>P</code> Visible fighter
+            </span>
+            <span>
+              <code>#</code> Surface
+            </span>
+            <span>
+              <code>.</code> No cue
+            </span>
+          </div>
+        </div>
         <dl>
           <div>
             <dt>Holding</dt>
-            <dd>{observation.self.main.id.replaceAll("_", " ")}</dd>
+            <dd>{hud.hotbar[hud.selected - 1].icon.replaceAll("_", " ")}</dd>
           </div>
           <div>
-            <dt>Visible</dt>
-            <dd>{observation.visible.length} player</dd>
+            <dt>Hearts</dt>
+            <dd>{hud.health / 2}</dd>
           </div>
           <div>
-            <dt>Ray hits</dt>
-            <dd>{observation.rays.length} / 117</dd>
+            <dt>Attack</dt>
+            <dd>{hud.charged ? "Ready" : "Charging"}</dd>
+          </div>
+          <div>
+            <dt>Sound cues</dt>
+            <dd>{sounds.map(({ cue }) => cue).join(", ")}</dd>
           </div>
         </dl>
         <details>
@@ -841,115 +931,112 @@ function Inputs() {
           />
         </details>
         <details>
-          <summary>Test the starter locally with this tick</summary>
+          <summary>Test the starter locally with this screen</summary>
           <p>
             Extract the starter ZIP. Save the <b>Full JSON</b> download as{" "}
             <code>observation.json</code> beside <code>compete.py</code> and{" "}
-            <code>sdk.py</code>. Save the script below as <code>check.py</code>{" "}
-            in that folder and run <code>python check.py</code>.
+            <code>sdk.py</code>. Save this script as <code>check.py</code> in
+            the same folder and run <code>python check.py</code>.
           </p>
           <Code title="check.py" text={smokeExample} />
           <p>
-            Paste the result into <a href="#docs/outputs">Test a reply</a>. This
-            exercises one decision using Python alone. It skips training, timing
-            and the container handshake.
+            Paste the output into <a href="#docs/outputs">Test a reply</a>. This
+            checks a single decision with Python alone. It skips training,
+            timing and the container handshake.
           </p>
         </details>
       </div>
-      <Fields
-        label="Finals observation"
-        rows={[
-          [
-            "tick",
-            "integer",
-            "Current zero-based decision index. Echo it in the response.",
-          ],
-          [
-            "remaining",
-            "integer",
-            "Ticks left, including this one. The last decision has 1 remaining.",
-          ],
-          ["size", "integer", "Arena width in blocks."],
-          [
-            "mine, place",
-            "booleans",
-            "Whether the scenario allows mining and block placement.",
-          ],
-          ["self", "object", "Your own state, including the fields below."],
-          [
-            "visible",
-            "array",
-            "Entities visible from your eyes, excluding yourself and spectators. Can be empty.",
-          ],
-          ["rays", "array", "Terrain hits sampled relative to your view."],
-          [
-            "sounds",
-            "array",
-            "Up to 32 nearby sound events since the previous frame.",
-          ],
-        ]}
-      />
-      <h3>Your state and visible entities</h3>
+      <h3>Reading the play screen</h3>
       <p>
-        Your player and every visible entity have <code>type</code>,{" "}
-        <code>pos</code>, <code>velocity</code>, <code>yaw</code> and{" "}
-        <code>pitch</code>. Positions and velocities are world-space{" "}
-        <code>[x, y, z]</code> vectors in blocks and blocks per tick. Angles are
-        in degrees. Yaw 0 faces +Z, yaw −90 faces +X and positive pitch points
-        down.
+        Check <code>screen</code> first. In <code>play</code>, <code>view</code>{" "}
+        has 19 strings of 33 cells from top to bottom, left to right. The
+        crosshair is at <code>view[9][16]</code>. A fighter to the right of
+        column 16 calls for positive <code>mouseX</code>.
       </p>
       <p>
-        Visible entities must be within 48 blocks, in a 120° viewing cone and in
-        line of sight. Find your opponent with <code>type == "player"</code>.
-        The list can also contain projectiles or dropped items. Players also
-        expose <code>main</code>, <code>offhand</code> and <code>armor</code> in
-        head, chest, legs, feet order. Opponent health and private inventory
-        stay hidden.
+        The bridge samples surfaces and visible parts of the other fighter
+        within 32 blocks. Walls, glass, leaves and fluids can obscure the view.
+        Blindness and darkness blank it. Invisible fighters have no marker. A
+        blank cell does not guarantee a clear path. The grid omits many details,
+        including loose items and projectiles.
       </p>
       <Fields
-        label="Additional self fields"
+        label="Play HUD"
         rows={[
           [
-            "health, absorption, hunger",
-            "numbers",
-            "Current health points, extra absorption and food level.",
+            "hud.health",
+            "integer",
+            "Your red hearts in half-heart units, rounded up. The sample shows 19 points, or 9½ hearts.",
           ],
           [
-            "ground, sprint, swim, blocking",
-            "booleans",
-            "On ground, sprinting, swimming and blocking flags.",
+            "hud.absorption",
+            "integer",
+            "Your extra golden hearts in half-heart units, rounded up.",
           ],
-          ["fall", "number", "Current fall distance in blocks."],
           [
-            "cooldown",
-            "number",
-            "Attack strength from 0 to 1. A value of 1 means fully charged.",
+            "hud.food, hud.armor",
+            "integers",
+            "Your food and armour bars, each from 0 to 20.",
           ],
-          ["effects", "string[]", "Descriptions of active status effects."],
-          ["active", "item", "Item currently being used."],
-          ["selected", "integer", "Selected hotbar index, 0–8."],
-          ["inventory", "item[36]", "Hotbar 0–8 followed by storage 9–35."],
+          ["hud.charged", "boolean", "Whether your attack indicator is full."],
+          [
+            "hud.selected",
+            "integer",
+            "The selected number key, 1–9. Subtract 1 to index the hotbar array.",
+          ],
+          [
+            "hud.hotbar",
+            "item[9]",
+            "Your nine visible hotbar slots, left to right.",
+          ],
+          ["hud.offhand", "item", "The item in your other hand."],
         ]}
       />
       <p>
-        Each item has a string <code>id</code>, integer <code>count</code>,
-        integer <code>wear</code> and a <code>components</code> string. Empty
-        slots have <code>id</code> set to <code>air</code> and a count of zero.
+        Each item contains its <code>icon</code> and stack <code>count</code>.
+        Empty slots show <code>air</code> and zero. Raw components, item wear
+        values and hidden enchantment data stay private.
       </p>
-      <h3>Rays and sounds</h3>
+      <h3>Inventory screen</h3>
       <p>
-        Each ray hit is{" "}
-        <code>[yawStep, pitchStep, [x, y, z], face, blockId]</code>. Multiply
-        the first two values by 10° for the offsets. The 13 × 9 grid covers
-        steps −6 to 6 and −4 to 4, up to 24 blocks away. Only hits appear, so
-        use the offsets instead of array indexes.
+        With <code>screen</code> set to <code>inventory</code>, the menu
+        replaces <code>view</code> and <code>hud</code>. The world keeps moving.
+        <a href="#docs/outputs"> Learn how to swap an item.</a>
       </p>
+      <Fields
+        label="Inventory screen"
+        rows={[
+          [
+            "items",
+            "item[36]",
+            "Read across each row. The first 27 slots are storage, then the 9 hotbar slots.",
+          ],
+          [
+            "armor",
+            "item[4]",
+            "Your helmet, chest, legs and feet, in that order.",
+          ],
+          ["offhand", "item", "The item in your other hand."],
+          [
+            "cursor",
+            "[x, y]",
+            "Your cursor within the slot grid, measured from the top left.",
+          ],
+        ]}
+      />
+      <h3>Listening on either screen</h3>
       <p>
-        Sounds use <code>[soundId, bearing, distance]</code>. Multiply bearing
-        by 22.5° for an approximate world direction and distance by 4 for
-        approximate blocks. For example,{" "}
-        <code>{JSON.stringify(observation.sounds[0])}</code> is a grass step
-        near −90° and about four blocks away.
+        <code>sounds</code> holds up to eight distinct nearby cues since the
+        last screen. Each has a <code>cue</code> of <code>step</code>,{" "}
+        <code>swing</code>, <code>hurt</code>, <code>shot</code>,{" "}
+        <code>splash</code> or <code>blast</code> and a <code>side</code> of{" "}
+        <code>left</code>, <code>center</code> or <code>right</code>. A centred
+        sound can also come from behind. There is no source ID or range.
+      </p>
+      <p className="guide-note">
+        Only spectators and referees get the detailed replay view. The agent
+        receives no world coordinates, velocities, exact angles, terrain hits,
+        opponent stats, seeds, tick counter or countdown.
       </p>
     </Topic>
   );
@@ -957,15 +1044,27 @@ function Inputs() {
 
 function ActionEditor() {
   const [draft, setDraft] = useState(exampleReply);
-  const error = checkAction(draft);
+  const [screen, setScreen] = useState<Screen>("play");
+  const error = checkAction(draft, screen);
   return (
     <div className="guide-editor">
       <div className="guide-bar">
         <label htmlFor="response-draft">
           <FiTerminal />
-          Response to tick {observation.tick}
+          Controls
         </label>
         <Copy value={draft} />
+      </div>
+      <div className="guide-mode" role="group" aria-label="Current screen">
+        {(["play", "inventory"] as const).map((mode) => (
+          <button
+            key={mode}
+            aria-pressed={screen === mode}
+            onClick={() => setScreen(mode)}
+          >
+            {mode === "play" ? "Play" : "Inventory"}
+          </button>
+        ))}
       </div>
       <textarea
         id="response-draft"
@@ -983,33 +1082,23 @@ function ActionEditor() {
         className={error ? "guide-invalid" : "guide-valid"}
       >
         {error ? <FiAlertCircle /> : <FiCheck />}
-        {error || "Valid v1 response for this tick."}
+        {error || `Valid v2 controls for the ${screen} screen.`}
       </div>
       <div className="buttons">
-        <button onClick={() => setDraft(exampleReply)}>Move forward</button>
-        <button
-          onClick={() =>
-            setDraft(JSON.stringify({ tick: observation.tick, move: [12, 2] }))
-          }
-        >
-          Swap slots
+        {screen === "play" ? (
+          <button onClick={() => setDraft(exampleReply)}>Move forward</button>
+        ) : (
+          <button
+            onClick={() => setDraft('{"mouseX":-72,"mouseY":-18,"slot":3}')}
+          >
+            Swap to slot 3
+          </button>
+        )}
+        <button onClick={() => setDraft('{"inventory":true}')}>
+          Toggle inventory
         </button>
-        <button
-          onClick={() => setDraft(JSON.stringify({ tick: observation.tick }))}
-        >
-          Neutral
-        </button>
-        <button
-          onClick={() =>
-            setDraft(
-              JSON.stringify({
-                tick: observation.tick,
-                attack: true,
-                use: true,
-              }),
-            )
-          }
-        >
+        <button onClick={() => setDraft("{}")}>Neutral</button>
+        <button onClick={() => setDraft('{"attack":true,"use":true}')}>
           Try a conflict
         </button>
       </div>
@@ -1021,44 +1110,55 @@ function Outputs() {
   return (
     <Topic id="outputs">
       <p>
-        Only <code>tick</code> is required in finals. Omit a control to release
-        it. Movement and rotation default to zero, flags default to false, and
-        inventory selection stays unchanged. Send at most 65,536 bytes including
-        the newline.
+        Send one JSON object containing only keyboard and mouse inputs. Use{" "}
+        <code>{"{}"}</code> for a neutral turn. Omitted keys release, mouse
+        movement defaults to zero and your selected slot stays the same. Keep
+        the line within 65,536 bytes including the newline.
       </p>
       <h3>Test a reply</h3>
       <p>
-        Edit the line below to check its JSON, field types and ranges against
-        the <a href="#docs/inputs">sample tick</a>. This check runs in your
-        browser. It cannot measure latency or test whether an action succeeds in
-        the world.
+        Select the screen your policy is reading. Edit the controls to check
+        their types, ranges and allowed combinations locally. The checker does
+        not simulate a world or measure latency.
       </p>
       <ActionEditor />
       <Fields
         label="Finals response"
-        rows={[
-          [
-            "tick",
-            "integer",
-            "Echo the exact observation tick. Leave it out when using serve(policy) or Practice.step.",
-          ],
-          ...controls.map((field): [string, string, string] => [
-            field.name,
-            formatType(field),
-            field.help,
-          ]),
-        ]}
+        rows={controls.map((field): [string, string, string] => [
+          field.name,
+          formatType(field),
+          field.help,
+        ])}
       />
+      <h3>Aiming and holding buttons</h3>
       <p>
-        Send a held control on each tick you need it. Omit <code>swap</code>,{" "}
-        <code>drop</code> and <code>move</code> after the intended exchange to
-        avoid repeating it. Slot selection runs before inventory movement.
+        In play, one mouse count turns the camera by 0.15°. For example,{" "}
+        <code>{'{"mouseX":100}'}</code> turns right 15°. Send an active control
+        again each turn to hold it. For one-shot inputs such as dropping an item
+        or switching hands, send the key once.
       </p>
       <p>
-        When <code>mine</code> is false, aiming at a nearby block can suppress
-        attack. When <code>place</code> is false, holding a block item in either
-        hand suppresses use. These rules can prevent a valid command from taking
-        effect.
+        Competition rules still apply. If mining is off, aiming at a nearby
+        block can suppress attack. If placement is off, holding a block in
+        either hand suppresses use.
+      </p>
+      <h3>Moving a storage item to the hotbar</h3>
+      <p>
+        Open the inventory with E. The cursor starts at <code>[81, 27]</code>.
+        The grid has nine columns and four rows of 18 × 18 units. One mouse
+        count moves the cursor one unit, clamped to x 0–161 and y 0–71. Any
+        number key then swaps the hovered stack with that hotbar slot.
+      </p>
+      <Code
+        title="Three turns · swap the top-left item into hotbar slot 3"
+        text={
+          '{"inventory":true}\n{"mouseX":-72,"mouseY":-18,"slot":3}\n{"inventory":true}'
+        }
+      />
+      <p>
+        Toggling the inventory takes its own turn. With the menu open, you can
+        use only the cursor, number keys and E. The camera stays fixed. Close
+        the menu to resume moving or fighting.
       </p>
     </Topic>
   );
@@ -1125,11 +1225,11 @@ function Results() {
           ],
           [
             "I keep missing decisions",
-            "Check for invalid JSON, extra fields, wrong ticks and out-of-range controls. Avoid loading the model each tick. Budget time for parsing input and flushing the response.",
+            "Check for invalid JSON, extra fields, actions on the wrong screen and out-of-range controls. Avoid loading the model each tick. Budget time for parsing input and flushing the response.",
           ],
           [
             "Practice works but finals fail",
-            'Pass frame["observations"][0] to your policy during practice. Remove dependencies on both players’ private state and on the practice socket. Handle empty visible, rays and sounds arrays.',
+            'Pass frame["observation"] to your practice policy. In finals, stdin already contains that object. Check the screen before reading the HUD. Only the training container has a practice socket.',
           ],
         ].map(([q, a]) => (
           <details key={q}>

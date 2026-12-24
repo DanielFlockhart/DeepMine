@@ -734,11 +734,11 @@ function Progress({ entry, cup }: any) {
 }
 const example = stringify({
   name: "Kestrel",
-  version: "1.0",
+  version: "2.0",
   image: "sha256:<64 hex characters>",
   training: ["python", "train.py"],
   inference: ["python", "compete.py"],
-  protocol: "v1",
+  protocol: "v2",
 });
 function Upload({ cup, entry, action }: any) {
   const [file, choose] = state<File>(),
@@ -751,8 +751,16 @@ function Upload({ cup, entry, action }: any) {
       <p>
         Include train.py and compete.py at the top level. Up to 8 MiB
         compressed, 16 MiB expanded. The starter uses Minecraft practice and
-        needs time for the server to start.
+        needs time for the server to start. Use the{" "}
+        <a href="#docs/inputs">v2 player screen</a> and{" "}
+        <a href="#docs/outputs">keyboard and mouse controls</a>.
       </p>
+      {entry && entry.protocol !== "v2" && (
+        <p role="alert">
+          This entry uses the old protocol. Update your agent and resubmit
+          before the competition starts.
+        </p>
+      )}
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -1072,7 +1080,7 @@ export default function App() {
         <div className="content">
           <div className="between">
             <h1>Documentation</h1>
-            <span className="guide-version">Agent protocol v1</span>
+            <span className="guide-version">Agent protocol v2</span>
           </div>
           <Guide signedIn={false} navigate={guide.signIn} />
         </div>
@@ -1262,7 +1270,7 @@ export default function App() {
           <div className="between">
             <h1>{tabs[page]}</h1>
             {guide.open && (
-              <span className="guide-version">Agent protocol v1</span>
+              <span className="guide-version">Agent protocol v2</span>
             )}
             {(page === 2 || page === 3) && (
               <a

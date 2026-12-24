@@ -18,7 +18,8 @@ import traceback
 from pathlib import Path
 
 from . import artifacts, hardware, lobby, store
-from .game import GAME, Action, Game, practice
+from .game import GAME, Game, practice
+from .protocol import MIGRATION, PROTOCOL, Action, player_view
 from .rules import lock, outcome
 from .store import ROOT, transaction
 
@@ -36,6 +37,7 @@ def profile():
         minecraft="26.4.1",
         loader="0.20.1",
         carpet="26.4.1",
+        protocol=PROTOCOL,
         docker=docker("version", "--format", "{{.Server.Version}}"),
         bridge=hashlib.sha256((GAME / "mods/deepmine.jar").read_bytes()).hexdigest(),
     )
@@ -150,7 +152,7 @@ def train(c, name, e):
     with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory(dir=ROOT) as temp:
         folder = Path(temp)
         folder.chmod(0o755)
-        (folder / "scenarios.json").write_text(json.dumps(c["scenarios"]))
+        (folder / "scenarios.json").write_text(json.dumps([s["name"] for s in c["scenarios"]]))
         (folder / "scenarios.json").chmod(0o444)
         cmd = e["training"]
         job = docker(
@@ -280,7 +282,7 @@ class Agent:
         elif self.proc.poll() is None:
             docker("kill", self.job)
 
-    def decide(self, obs, budget, s):
+    def decide(self, obs, budget):
         if self.dead:
             return None
         if self.proc.poll() is not None:
@@ -307,14 +309,11 @@ class Agent:
                 return None
             if not 0 <= end - start <= budget:
                 return None
-            msg = json.loads(line)
-            if msg.pop("tick") != obs["tick"]:
-                return None
-            return Action(**msg).checked(s)
+            return Action.model_validate(json.loads(line)).checked(obs["screen"])
         except queue.Empty:
             self.waiting = True
             return None
-        except (ValueError, KeyError, TypeError, AttributeError):
+        except (ValueError, TypeError, RecursionError):
             return None
         except (BrokenPipeError, subprocess.CalledProcessError):
             self.dead = True
@@ -379,15 +378,11 @@ def fight(c, index, game_type=Game, agent_type=Agent):
             timings = [0, 0]
             for i in [0, 1] if t % 2 == 0 else [1, 0]:
                 start = time.monotonic()
-                response = agents[i].decide(
-                    dict(game.frame["observations"][i], tick=t, remaining=s["ticks"] - t),
-                    c["deadline"] / 1000,
-                    s,
-                )
+                response = agents[i].decide(player_view(game.frame, i), c["deadline"] / 1000)
                 timings[i] = round((time.monotonic() - start) * 1000, 2)
                 if response is None:
                     misses[i] += 1
-                actions[i] = response or Action().checked(s)
+                actions[i] = response or Action().checked()
                 if agents[i].dead or misses[i] >= c["misses"]:
                     forfeits.append(i)
             if forfeits:
@@ -412,6 +407,8 @@ def fight(c, index, game_type=Game, agent_type=Agent):
 
 
 def run(c):
+    if any(e.get("protocol") != PROTOCOL for e in c["entries"].values()):
+        raise RuntimeError(MIGRATION)
     cid = c["id"]
     p = profile()
     if c.get("cloud") and os.getenv("DM_SPECTATORS") and os.getenv("DM_INSTANCE"):

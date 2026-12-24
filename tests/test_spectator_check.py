@@ -4,6 +4,8 @@ import pytest
 
 from deepmine.spectator_check import check
 
+from .screens import play_view
+
 
 class Frames:
     def __init__(self, visible, impact):
@@ -15,7 +17,7 @@ class Frames:
     def observe(self):
         return dict(
             watching=self.visible(self.tick),
-            observations=[dict(self={}, visible=[])] * 2,
+            observations=[play_view(), play_view()],
             damage=[1, 0],
             alive=[True, True],
             hits=[dict(credited=True, amount=1)] if self.tick == self.impact else [],

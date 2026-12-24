@@ -6,6 +6,7 @@ import math
 import os
 import random
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -14,37 +15,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from pydantic import Field
-
 from . import lobby
-from .rules import Strict
+from .protocol import PROTOCOL, Action, player_view, spar
+from .rules import outcome
 from .store import ROOT
 
 GAME = Path(os.getenv("DM_GAME", ".local/game")).resolve()
-
-
-class Action(Strict):
-    forward: float = Field(0, ge=-1, le=1)
-    strafe: float = Field(0, ge=-1, le=1)
-    yaw: float = Field(0, ge=-90, le=90)
-    pitch: float = Field(0, ge=-90, le=90)
-    slot: int | None = Field(None, ge=0, le=8)
-    jump: bool = False
-    sneak: bool = False
-    sprint: bool = False
-    attack: bool = False
-    use: bool = False
-    glide: bool = False
-    swap: bool = False
-    drop: bool = False
-    move: tuple[int, int] | None = None
-
-    def checked(self, s):
-        if self.attack and self.use:
-            raise ValueError("Choose attack or use")
-        if self.move and not (0 <= self.move[0] < 36 and 0 <= self.move[1] < 9):
-            raise ValueError("Invalid slot")
-        return self.model_dump()
 
 
 def terrain(s, seed):
@@ -253,6 +229,8 @@ spawn-protection=0
             self.frame = self.request(dict(scenario=s, blocks=self.blocks, commands=commands(s)))
             if "error" in self.frame:
                 raise RuntimeError(self.frame["error"])
+            if self.frame.pop("protocol", None) != PROTOCOL:
+                raise RuntimeError("Minecraft bridge requires v2. Rebuild it with bridge/setup.py.")
             catalog = self.frame.pop("catalog")
             (ROOT / "catalog.json").write_text(json.dumps(catalog))
             if any(i["id"] not in catalog for i in s["inventory"].values()):
@@ -267,7 +245,13 @@ spawn-protection=0
         return json.loads(self.file.readline())
 
     def step(self, actions):
-        self.frame = self.request(dict(actions=actions))
+        if len(actions) != 2:
+            raise ValueError("Both fighters need controls")
+        controls = [
+            Action.model_validate(a).checked(self.frame["observations"][i]["screen"])
+            for i, a in enumerate(actions)
+        ]
+        self.frame = self.request(dict(actions=controls))
         return self.frame
 
     def return_viewers(self):
@@ -287,11 +271,17 @@ def practice(directory, c):
     from google.protobuf.json_format import MessageToDict
     from google.protobuf.struct_pb2 import Struct
 
-    games = []
+    game = None
+    steps = 0
+    done = False
 
     def play(req, ctx):
-        data = MessageToDict(req)
-        if "reset" in data:
+        nonlocal game, steps, done
+        try:
+            data = MessageToDict(req)
+        except ValueError:
+            ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Expected finite numbers")
+        if set(data) == {"reset"}:
             index = data["reset"]
             if (
                 type(index) not in (int, float)
@@ -299,18 +289,42 @@ def practice(directory, c):
                 or int(index) != index
             ):
                 ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown scenario")
-            if games:
-                games.pop().close()
-            games.append(Game(c["scenarios"][int(data["reset"])], int(data.get("seed", 0))))
-        elif games:
-            if not isinstance(data.get("actions"), list) or len(data["actions"]) != 2:
-                ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Two actions required")
-            games[0].step([Action(**a).checked(games[0].scenario) for a in data["actions"]])
+            if game is not None:
+                game.close()
+                game = None
+            game = Game(c["scenarios"][int(index)], secrets.randbits(52))
+            steps, done = 0, False
+        elif set(data) == {"action"} and isinstance(data["action"], dict):
+            if game is None or done:
+                ctx.abort(grpc.StatusCode.FAILED_PRECONDITION, "Reset first")
+            screen = player_view(game.frame, 0)["screen"]
+            try:
+                controls = Action.model_validate(data["action"]).checked(screen)
+            except ValueError:
+                ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Invalid controls for this screen")
+            game.step([controls, spar(player_view(game.frame, 1))])
+            steps += 1
+            done = steps >= game.scenario["ticks"] or not all(game.frame["alive"])
         else:
-            ctx.abort(grpc.StatusCode.FAILED_PRECONDITION, "Reset first")
+            ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Send reset or one action")
+
+        response = {"observation": player_view(game.frame, 0), "done": done}
+        if done:
+            winner, _ = outcome(game.frame["alive"], game.frame["damage"])
+            response["result"] = {0: "win", 1: "loss", None: "draw"}[winner]
         out = Struct()
-        out.update(games[0].frame)
+        out.update(response)
         return out
+
+    def dispatch(req, ctx):
+        # gRPC's default error includes exception text. Never reflect a failing
+        # bridge frame, a setup command or a server-side validation error.
+        try:
+            return play(req, ctx)
+        except Exception:
+            if ctx.code() is not None:
+                raise
+            ctx.abort(grpc.StatusCode.INTERNAL, "Practice unavailable")
 
     executor = ThreadPoolExecutor(max_workers=1)
     server = grpc.server(executor, maximum_concurrent_rpcs=1)
@@ -320,7 +334,7 @@ def practice(directory, c):
                 "deepmine.Practice",
                 {
                     "Play": grpc.unary_unary_rpc_method_handler(
-                        play,
+                        dispatch,
                         request_deserializer=Struct.FromString,
                         response_serializer=Struct.SerializeToString,
                     )
@@ -337,5 +351,5 @@ def practice(directory, c):
     finally:
         server.stop(0).wait()
         executor.shutdown(wait=True)
-        if games:
-            games[0].close()
+        if game is not None:
+            game.close()

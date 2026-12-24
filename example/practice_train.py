@@ -1,26 +1,25 @@
-"""Learn a turning gain from a real Minecraft episode. Allow time for server startup."""
+"""Tune the starter's aiming gain using only the player's changing screen."""
 
 import json
-import math
 
+from compete import policy, target
 from sdk import Practice, freeze, metric
 
-game = Practice()
 gain = 0.5
+# Save a usable model before paying the time cost of starting a practice world.
 freeze(json.dumps({"gain": gain}).encode())
+game = Practice()
 frame = game.reset()
 for step in range(100):
-    obs = frame["observations"][0]
-    me = obs["self"]
-    enemy = next((e for e in obs["visible"] if e["type"] == "player"), None)
-    yaw = 15
-    if enemy:
-        x, _, z = [a - b for a, b in zip(enemy["pos"], me["pos"])]
-        error = (math.degrees(math.atan2(-x, z)) - me["yaw"] + 180) % 360 - 180
-        yaw = max(-90, min(90, gain * error))
-        gain += 0.05 * (1 - gain) * min(1, (error / 10) ** 2)
-        metric(error=abs(error), gain=gain, step=step)
+    obs = frame["observation"]
+    mark = target(obs["view"])
+    if mark:
+        x, y, _ = mark
+        error = (x * x + y * y) ** 0.5
+        gain += 0.05 * (1 - gain) * min(1, (error / 3) ** 2)
+        metric(error=error, gain=gain, step=step)
         freeze(json.dumps({"gain": gain}).encode())
-    frame = game.step({"yaw": yaw, "forward": 0.5}, {"strafe": 0.5})
-    if not all(frame["alive"]):
+    frame = game.step(policy(obs, gain))
+    if frame["done"]:
+        metric(win=int(frame["result"] == "win"), step=step + 1)
         break

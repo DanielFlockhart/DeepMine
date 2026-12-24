@@ -8,6 +8,8 @@ from deepmine.api import app
 from deepmine.game import Action, commands, terrain
 from deepmine.rules import Cup, Scenario, digest, lock, outcome, presets, standings
 
+from .screens import play_view
+
 
 def test_private_competition():
     a, b = [TestClient(app, headers={"x-deepmine": "1"}) for _ in range(2)]
@@ -33,10 +35,22 @@ def test_private_competition():
         training=["private"],
         inference=["serve"],
     )
+    assert a.post(endpoint + "/entry", json=dict(entry, protocol="v1")).status_code == 422
     assert a.post(endpoint + "/entry", json=entry).status_code == 200
     assert "private" not in b.get("/api/state").text
     assert a.post(endpoint + "/start").status_code == 409
     assert b.post(endpoint + "/entry", json=entry).status_code == 200
+    with store.transaction() as d:
+        assert d["cups"][cid]["entries"]["Bob"]["protocol"] == "v2"
+        d["cups"][cid]["entries"]["Bob"]["protocol"] = "v1"
+    stale = a.post(endpoint + "/start")
+    assert stale.status_code == 409 and "resubmit" in stale.text
+    with store.transaction() as d:
+        stale_cup = d["cups"][cid]
+        assert stale_cup["phase"] == "Open"
+        with pytest.raises(RuntimeError, match="protocol v2"):
+            worker.run(stale_cup)
+    assert b.post(endpoint + "/entry", json=dict(entry, protocol="v2")).is_success
     assert a.post(endpoint + "/start").status_code == 200
     assert b.post(endpoint + "/entry", json=entry).status_code == 409
     with store.transaction() as d:
@@ -89,7 +103,7 @@ def test_presets():
     with pytest.raises(ValueError):
         Action(teleport=True)
     with pytest.raises(ValueError):
-        Action(use=True, attack=True).checked(s)
+        Action(use=True, attack=True).checked()
 
 
 def test_checkpoint(tmp_path):
@@ -105,7 +119,9 @@ def test_checkpoint(tmp_path):
 class Sim:
     def __init__(self, s, seed):
         self.blocks = []
-        self.frame = dict(observations=[{}, {}], alive=[True, True], damage=[0, 0])
+        self.frame = dict(
+            observations=[play_view(), play_view(17)], alive=[True, True], damage=[0, 0]
+        )
 
     def step(self, actions):
         self.frame["damage"][0] += 1
@@ -126,8 +142,9 @@ def test_match(tmp_path, late):
         def __init__(self, c, name, stack):
             self.name = name
 
-        def decide(self, obs, budget, s):
-            calls.append((self.name, obs["tick"]))
+        def decide(self, obs, budget):
+            assert set(obs) == {"screen", "hud", "view", "sounds"}
+            calls.append((self.name, obs["hud"]["health"]))
             return None if late else {"forward": 1}
 
     c = contest()
@@ -135,7 +152,7 @@ def test_match(tmp_path, late):
     worker.fight(c, 0, Sim, Bot)
     f = c["fixtures"][0]
     a, b = f["sides"]
-    assert calls[:4] == [(a, 0), (b, 0), (b, 1), (a, 1)]
+    assert calls[:4] == [(a, 20), (b, 17), (b, 17), (a, 20)]
     assert f["reason"] == ("Forfeit" if late else "Elimination")
     frames = [json.loads(line) for line in (tmp_path / "cup/0.jsonl").read_text().splitlines()]
     assert len(frames) == (2 if late else 5)

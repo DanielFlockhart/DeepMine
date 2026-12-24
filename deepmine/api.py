@@ -16,6 +16,7 @@ from pydantic import Field, StrictBool, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from . import artifacts, cloud, lobby, store, tour
+from .protocol import MIGRATION, PROTOCOL
 from .rules import Cup, Name, Scenario, Strict, presets, standings
 
 app = FastAPI(title="DeepMine")
@@ -241,7 +242,7 @@ class Entry(Strict):
     ]
     training: Command
     inference: Command
-    protocol: str = Field("v1", pattern="^v1$")
+    protocol: str = Field(PROTOCOL, pattern=f"^{PROTOCOL}$")
 
 
 @app.post("/api/cups/{cid}/entry")
@@ -299,7 +300,7 @@ async def upload(cid: str, req: Request, agent: Name, version: Name, name=Depend
         name=agent,
         version=version,
         archive=digest,
-        protocol="v1",
+        protocol=PROTOCOL,
         training=["python", "-u", "train.py"],
         inference=["python", "-u", "compete.py"],
     )
@@ -319,6 +320,8 @@ def start(cid: str, _=Depends(admin)):
 
 
 def queue(c):
+    if any(e.get("protocol") != PROTOCOL for e in c["entries"].values()):
+        raise HTTPException(409, MIGRATION)
     if c["phase"] == "Paused":
         c["phase"] = c.pop("resume")
         c.pop("error", None)

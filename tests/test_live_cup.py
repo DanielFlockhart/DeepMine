@@ -68,6 +68,7 @@ def test_live_cup(monkeypatch):
     assert result["phase"] == "Finished"
     for name, entry in result["entries"].items():
         print(name, entry["status"], entry["elapsed"], len(entry["metrics"]), entry["hash"])
+        assert entry["protocol"] == result["profile"]["protocol"] == "v2"
         assert entry["status"] == "Frozen" and entry["metrics"] and entry["elapsed"] <= 180
         assert worker.checkpoint(store.ROOT / cid / name / "model") == entry["hash"]
     first, second = result["fixtures"]
@@ -83,6 +84,11 @@ def test_live_cup(monkeypatch):
         assert f["reason"] != "Forfeit" and sum(f["damage"]) > 0
         assert frames[-1]["tick"] == f["ticks"] and len(frames) == f["ticks"] + 1
         assert any(frame.get("hits") for frame in frames)
+        assert all("observations" not in frame for frame in frames)
+        for frame in frames[1:]:
+            for action in frame["actions"]:
+                assert not {"tick", "yaw", "pitch", "move", "glide"} & action.keys()
+                assert {"mouseX", "mouseY", "inventory"} <= action.keys()
     scores = admin.get("/api/state").json()["cups"][cid]["standings"]
     print("Standings", scores, flush=True)
     assert len(scores) == 2 and live == {0, 1}

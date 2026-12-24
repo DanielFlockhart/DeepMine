@@ -131,7 +131,7 @@ def test_lobby_and_arena(tmp_path, monkeypatch):
                     await job
                     pytest.fail("No arena response before duel")
                 duel = await job
-                assert duel.step([game.Action().checked(duel.scenario)] * 2)["alive"] == [
+                assert duel.step([game.Action().checked()] * 2)["alive"] == [
                     True,
                     True,
                 ]

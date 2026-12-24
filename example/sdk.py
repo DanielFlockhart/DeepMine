@@ -20,7 +20,19 @@ def serve(policy):
     for line in sys.stdin:
         observation = json.loads(line)
         action = policy(observation)
-        print(json.dumps({**action, "tick": observation["tick"]}, allow_nan=False), flush=True)
+        print(json.dumps(action, allow_nan=False), flush=True)
+
+
+def _from_struct(value):
+    # All numeric fields on a v2 screen are integers. Struct represents them
+    # as doubles, which otherwise makes hotbar and cursor indexing fail.
+    if isinstance(value, dict):
+        return {key: _from_struct(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_from_struct(item) for item in value]
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value
 
 
 class Practice:
@@ -43,10 +55,10 @@ class Practice:
 
         x = Struct()
         x.update(fields)
-        return MessageToDict(self.call(x, timeout=360))
+        return _from_struct(MessageToDict(self.call(x, timeout=360)))
 
-    def reset(self, scenario=0, seed=1):
-        return self.request(reset=scenario, seed=seed)
+    def reset(self, scenario=0):
+        return self.request(reset=scenario)
 
-    def step(self, left, right):
-        return self.request(actions=[left, right])
+    def step(self, action):
+        return self.request(action=action)

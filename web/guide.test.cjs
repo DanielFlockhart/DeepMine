@@ -68,12 +68,27 @@ async function test() {
     await page.goForward();
     await visible("inputs");
     await shot("inputs");
+    await page.getByRole("img", { name: /Recorded Sword view/ }).waitFor();
     const [download] = await Promise.all([
       page.waitForEvent("download"),
       link("Full JSON").click(),
     ]);
     const sample = JSON.parse(await fs.readFile(await download.path(), "utf8"));
     assert.deepEqual(sample, require("./app/observation.json"));
+    assert.deepEqual(Object.keys(sample).sort(), [
+      "hud",
+      "screen",
+      "sounds",
+      "view",
+    ]);
+    assert.equal(sample.screen, "play");
+    assert.equal(sample.view.length, 19);
+    assert.equal(sample.view[9][16], "P");
+    assert.equal(sample.hud.hotbar.length, 9);
+    assert.equal(
+      sample.hud.hotbar[sample.hud.selected - 1].icon,
+      "diamond_sword",
+    );
     await page.getByText("Inspect the complete observation").click();
     await button("Copy one line").click();
     assert.deepEqual(
@@ -94,35 +109,44 @@ async function test() {
     await visible("outputs");
     await shot("outputs");
     const status = page.locator("#response-status");
-    const tick = sample.tick;
     for (const [text, ok] of [
       ["null", false],
       ["{", false],
-      ["{}", false],
-      [JSON.stringify({ tick: tick - 1 }), false],
-      [JSON.stringify({ tick, yaw: 91 }), false],
-      [JSON.stringify({ tick, pitch: -91 }), false],
-      [JSON.stringify({ tick, forward: 2 }), false],
-      [JSON.stringify({ tick, strafe: -2 }), false],
-      [JSON.stringify({ tick, attack: true, use: true }), false],
-      [JSON.stringify({ tick, move: [36, 8] }), false],
-      [JSON.stringify({ tick, move: [35, 9] }), false],
-      [JSON.stringify({ tick, slot: 0.5 }), false],
-      [JSON.stringify({ tick, slot: 9 }), false],
-      [JSON.stringify({ tick, sprint: "true" }), false],
-      [JSON.stringify({ tick, unknown: 1 }), false],
+      ["{}", true],
+      ...[
+        { tick: 0 },
+        { yaw: 1 },
+        { pitch: 1 },
+        { forward: 0.5 },
+        { strafe: -2 },
+        { attack: true, use: true },
+        { move: [0, 8] },
+        { glide: true },
+        { slot: 0 },
+        { slot: 10 },
+        { slot: true },
+        { sprint: "true" },
+        { unknown: 1 },
+        { mouseX: 601 },
+        { mouseY: -601 },
+        { mouseX: 2.3 },
+        { sprint: true, sneak: true },
+        { inventory: true, mouseX: 1 },
+        { inventory: true, jump: true },
+        { swap: true, drop: true },
+      ].map((action) => [JSON.stringify(action), false]),
       [
         JSON.stringify({
-          tick,
-          yaw: -90,
-          pitch: 90,
-          move: [35, 8],
-          slot: 0,
+          mouseX: -600,
+          mouseY: 600,
+          slot: 9,
           jump: true,
+          forward: 1,
+          strafe: -1,
         }),
         true,
       ],
-      [JSON.stringify({ tick }), true],
+      [JSON.stringify({ inventory: true }), true],
     ]) {
       await field.fill(text);
       assert.equal(await field.getAttribute("aria-invalid"), String(!ok), text);
@@ -130,7 +154,21 @@ async function test() {
     await button("Try a conflict").click();
     assert.match(await status.textContent(), /Choose attack or use/);
     await button("Neutral").click();
-    assert.deepEqual(JSON.parse(await field.inputValue()), { tick });
+    assert.deepEqual(JSON.parse(await field.inputValue()), {});
+    await button("Move forward").click();
+    await button("Inventory").click();
+    assert.match(await status.textContent(), /Close the inventory/);
+    await button("Swap to slot 3").click();
+    assert.match(await status.textContent(), /Valid v2 controls/);
+    assert.deepEqual(JSON.parse(await field.inputValue()), {
+      mouseX: -72,
+      mouseY: -18,
+      slot: 3,
+    });
+    await shot("inventory");
+    await button("Toggle inventory").click();
+    assert.equal(await field.getAttribute("aria-invalid"), "false");
+    await button("Play").click();
     await page.reload();
     await visible("outputs");
     for (const width of [320, 390, 760, 820, 950, 1024, 1120, 1440]) {
@@ -142,6 +180,9 @@ async function test() {
     await page.reload();
     await visible("outputs");
     await shot("mobile-outputs");
+    await page.goto(url.href + "#docs/inputs");
+    await visible("inputs");
+    await shot("mobile-inputs");
     await page.locator(".guide-toggle").click();
     await search.fill("practice environment");
     await search.press("Enter");
@@ -236,6 +277,10 @@ async function test() {
       });
       await button("Submit ZIP").click();
       await page.getByText("Submitted", { exact: true }).waitFor();
+      assert.equal(
+        await page.getByText(/This entry uses the old protocol/).count(),
+        0,
+      );
       await link("Submission guide").click();
       await visible("upload");
       await button("Training").click();

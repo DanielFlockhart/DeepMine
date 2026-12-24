@@ -24,7 +24,7 @@ def test_spawn_and_actions(kit):
                     assert side["inventory"][int(i)]["count"] == item["count"]
         start = game.frame["players"][0]["pos"][0]
         for _ in range(5):
-            game.step([Action(forward=1).checked(kit), Action().checked(kit)])
+            game.step([Action(forward=1).checked(), Action().checked()])
         assert game.frame["players"][0]["pos"][0] > start
 
 
@@ -32,7 +32,7 @@ def test_sword_damage():
     s = dict(presets()[0], distance=4)
     with closing(Game(s, 14)) as game:
         for _ in range(50):
-            game.step([Action(forward=1, attack=True).checked(s), Action().checked(s)])
+            game.step([Action(forward=1, attack=True).checked(), Action().checked()])
             if game.frame["damage"][0] > 0:
                 break
         assert game.frame["damage"][0] > 0
@@ -58,13 +58,17 @@ def test_real_practice_grpc(tmp_path, monkeypatch):
                     response_deserializer=Struct.FromString,
                 )
                 reset = Struct()
-                reset.update(dict(reset=0, seed=7))
+                reset.update(dict(reset=0))
                 first = rpc(reset, timeout=360)
                 action = Struct()
-                action.update(dict(actions=[dict(forward=1), {}]))
+                action.update(dict(action=dict(mouseX=120, slot=2)))
                 for _ in range(5):
                     last = rpc(action, timeout=30)
-                assert last["players"][0]["pos"][0] > first["players"][0]["pos"][0]
+                assert set(first) == set(last) == {"observation", "done"}
+                assert first["observation"]["hud"]["selected"] == 1
+                assert last["observation"]["hud"]["selected"] == 2
+                assert "P" in "".join(first["observation"]["view"])
+                assert "P" not in "".join(last["observation"]["view"])
 
 
 def test_spectator_listener(monkeypatch):
@@ -118,7 +122,7 @@ def test_spectator_listener(monkeypatch):
                 pytest.fail("No status response before match start")
             game = job.result(timeout=180)
             assert len(game.frame["players"]) == 2
-            assert game.step([Action().checked(scenario)] * 2)["alive"] == [True, True]
+            assert game.step([Action().checked()] * 2)["alive"] == [True, True]
         finally:
             job.result().close()
     with socket.socket() as sock:
@@ -132,14 +136,73 @@ def test_check_requires_real_viewer(monkeypatch):
 
 
 def test_spectator_duel_has_real_hits():
-    from deepmine.spectator_check import decide
+    from deepmine.protocol import player_view, spar
 
     scenario = dict(presets()[0], distance=8, cover=0, ticks=1200)
     with closing(Game(scenario, 14)) as game:
         hits = 0
         for _ in range(120):
-            frame = game.step([decide(obs, scenario) for obs in game.frame["observations"]])
+            frame = game.step([spar(player_view(game.frame, i)) for i in range(2)])
             hits += sum(bool(hit["credited"] and hit["amount"] > 0) for hit in frame["hits"])
             assert all(frame["alive"])
         assert hits and all(frame["damage"])
         assert "watching" not in frame
+
+
+def test_inventory_and_screen_controls():
+    from deepmine.protocol import player_view
+
+    scenario = presets()[0]
+    scenario["inventory"]["9"] = dict(id="bow", count=1, enchantments={}, potion=None)
+    with closing(Game(scenario, 14)) as game:
+
+        def step(**controls):
+            game.step([controls, {}])
+            return player_view(game.frame, 0)
+
+        obs = player_view(game.frame, 0)
+        assert "P" in "".join(obs["view"])
+        assert "bow" not in str(obs)
+        assert "P" not in "".join(step(mouseX=600)["view"])
+        assert "P" not in "".join(step(mouseX=600)["view"])
+        assert "P" not in "".join(step(mouseX=600)["view"])
+        assert "P" in "".join(step(mouseX=600)["view"])
+
+        menu = step(inventory=True)
+        assert set(menu) == {"screen", "items", "cursor", "armor", "offhand", "sounds"}
+        assert menu["cursor"] == [81, 27]
+        assert menu["items"][0]["icon"] == "bow"
+        assert menu["items"][27]["icon"] == "diamond_sword"
+        assert player_view(game.frame, 1)["screen"] == "play"
+        initial = game.frame["players"][0]
+        with pytest.raises(ValueError, match="Close the inventory"):
+            step(attack=True)
+        menu = step(mouseX=-72, mouseY=-18, slot=1)
+        assert menu["cursor"] == [9, 9]
+        assert menu["items"][0]["icon"] == "diamond_sword"
+        assert menu["items"][27]["icon"] == "bow"
+        assert step(mouseX=600, mouseY=600)["cursor"] == [161, 71]
+        assert game.frame["players"][0]["yaw"] == initial["yaw"]
+        assert game.frame["players"][0]["pitch"] == initial["pitch"]
+        assert step(inventory=True)["hud"]["hotbar"][0]["icon"] == "bow"
+        assert step(slot=2)["hud"]["selected"] == 2
+
+
+@pytest.mark.parametrize("obstacle", ["wall", "invisibility", "blindness"])
+def test_no_hidden_fighter(obstacle, monkeypatch):
+    from deepmine import game
+    from deepmine.protocol import player_view
+
+    scenario = presets()[0]
+    if obstacle == "wall":
+        make = game.terrain
+        monkeypatch.setattr(
+            game, "terrain", lambda s, seed: make(s, seed) + [[0, 1, 0, 4, "stone"]]
+        )
+    else:
+        scenario["effects"] = {obstacle: 0}
+    with closing(Game(scenario, 14)) as duel:
+        for _ in range(3):
+            for i in range(2):
+                assert "P" not in "".join(player_view(duel.frame, i)["view"])
+            duel.step([{}, {}])

@@ -26,7 +26,7 @@ def test_unattended_run(tmp_path, monkeypatch, temp):
             pass
 
         def decide(self, *_):
-            return {"slot": 0}
+            return {"slot": 1}
 
     fight = worker.fight
     monkeypatch.setattr(worker, "fight", lambda c, i: fight(c, i, Sim, Agent))
@@ -35,7 +35,8 @@ def test_unattended_run(tmp_path, monkeypatch, temp):
         phase="Queued",
         id="cup",
         entries={
-            n: dict(status="Submitted", elapsed=0, image="test") for n in ["one", "two", "three"]
+            n: dict(status="Submitted", elapsed=0, image="test", protocol="v2")
+            for n in ["one", "two", "three"]
         },
     )
     (tmp_path / "cup").mkdir()
