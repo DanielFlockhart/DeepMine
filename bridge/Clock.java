@@ -42,10 +42,10 @@ class Changes {
 class Sounds {
     @Inject(method="playSeededSound(Lnet/minecraft/world/entity/Entity;DDDLnet/minecraft/core/Holder;Lnet/minecraft/sounds/SoundSource;FFJ)V",at=@At("HEAD"))
     private void positional(net.minecraft.world.entity.Entity except,double x,double y,double z,net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound,net.minecraft.sounds.SoundSource group,float volume,float pitch,long seed,CallbackInfo ci){
-        Arena.sound(this,x,y,z,sound.value(),volume);
+        if(except==null || !except.isSpectator()) Arena.sound(this,x,y,z,sound.value(),volume);
     }
     @Inject(method="playSeededSound(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/core/Holder;Lnet/minecraft/sounds/SoundSource;FFJ)V",at=@At("HEAD"))
     private void attached(net.minecraft.world.entity.Entity except,net.minecraft.world.entity.Entity source,net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound,net.minecraft.sounds.SoundSource group,float volume,float pitch,long seed,CallbackInfo ci){
-        Arena.sound(this,source.getX(),source.getY(),source.getZ(),sound.value(),volume);
+        if(!source.isSpectator()) Arena.sound(this,source.getX(),source.getY(),source.getZ(),sound.value(),volume);
     }
 }

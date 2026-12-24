@@ -33,6 +33,14 @@ jobs:
         run: docker build -t deepmine-dashboard .
       - name: Test the production image
         run: docker run --rm -v "$PWD/tests:/app/tests:ro" deepmine-dashboard python -m pytest -q tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Exercise the sandbox with real Docker agents
+        run: |
+          python -m pip install -r requirements.txt
+          docker build -t deepmine-example example
+          DM_TEST_IMAGE=$(docker inspect --format '{{.Id}}' deepmine-example) DM_TEST_RUNNER=deepmine-dashboard python -m pytest -q tests/test_docker.py
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -72,7 +80,9 @@ jobs:
           gcloud auth configure-docker "$registry" --quiet
           docker tag deepmine-dashboard "$image"
           docker push "$image"
-          gcloud run services update deepmine --image="$image" --project="$PROJECT" --region="$REGION" --quiet
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
+          [[ "$digest" == "$registry/$PROJECT/deepmine/dashboard@sha256:"* ]]
+          gcloud run services update deepmine --image="$digest" --update-env-vars="DM_WORKER_IMAGE=$digest" --project="$PROJECT" --region="$REGION" --quiet
           url=$(gcloud run services describe deepmine --region="$REGION" --project="$PROJECT" --format='value(status.url)')
           curl -fsS --retry 3 "$url/api/tour" -o /dev/null
           mkdir -p web/public-build

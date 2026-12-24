@@ -1,8 +1,8 @@
 # DeepMine
 
-A private competition console for independently trained Minecraft Java PvP agents. Create a cup, choose kits and terrain, register immutable Docker images, run sequential training jobs, then watch mirrored duels and compare scores.
+A private competition console for independently trained Minecraft Java PvP agents. Create a cup, choose kits and terrain, upload Python agents or register immutable Docker images, run sequential training jobs, then watch mirrored duels and compare scores.
 
-**Status** â€” development preview for trusted entrants. The dashboard includes a read-only, synthetic tour. Real matches require a separately configured worker. Validate the pinned game and hardware on your competition host before relying on results. GPU finals are gated because Docker pause alone cannot guarantee exclusive CUDA execution.
+**Status** â€” development preview for trusted entrants. The dashboard includes a read-only, synthetic tour. Real matches require a separately configured worker. Validate the pinned game and hardware on your competition host before relying on results. GPU finals require two matching, idle physical devices on a dedicated host.
 
 ## Run the console
 
@@ -18,7 +18,7 @@ The local console uses SQLite. The React and Three.js client can also run in Nex
 
 ### Hosted dashboard
 
-[Open DeepMine](https://deepmine-67959.web.app). Firebase Hosting serves the web client and forwards `/api/**` to the DeepMine Cloud Run service in London. Firestore stores the competition state. Only the API can read it through its Google identity. The hosted database is separate from local accounts, recordings and workers. **Explore demo** opens the synthetic tournament without signing in.
+[Open DeepMine](https://deepmine-67959.web.app). Firebase Hosting serves the web client and forwards `/api/**` to the DeepMine Cloud Run service in London. Firestore stores the competition state. The API and assigned workers use separate Google identities. Private Cloud Storage holds hosted submissions, frozen models and replay chunks. Local accounts and artifacts stay separate. **Explore demo** opens the synthetic tournament without signing in.
 
 For the first administrator, open [deepmine-admin in Secret Manager](https://console.cloud.google.com/security/secret-manager/secret/deepmine-admin/versions?project=deepmine-67959) and view version 1 privately. Choose a username and a new password, then enter the value as the setup code. The code works only before the first account exists. Subsequent accounts need invitations. Keep the pinned secret enabled because Cloud Run reads it on startup.
 
@@ -46,7 +46,7 @@ uv pip install -r requirements.txt
 ./run.sh compose
 ```
 
-Compose starts PostgreSQL and the console, bound to loopback. Do not mix SQLite and Compose workers. Use a private TLS reverse proxy with WebSocket support for remote friends and set `DM_HTTPS=1` in .env before starting the services. Keep the database and Docker socket private. Back up the database and .local/data together. The API mounts artifacts read-only. Keep the worker on the host.
+Compose starts PostgreSQL and the console, bound to loopback. Do not mix SQLite and Compose workers. Use a private TLS reverse proxy with WebSocket support for remote friends and set `DM_HTTPS=1` in .env before starting the services. Keep the database and Docker socket private. Back up the database and .local/data together. The Compose API can write only the sources subdirectory of the artifact volume. Keep the worker on the host.
 
 ### Minecraft setup
 
@@ -59,7 +59,7 @@ Review the [Minecraft EULA](https://www.minecraft.net/en-us/eula). Only if you a
 DM_TEST_GAME=1 .venv/bin/python -m pytest tests/test_minecraft.py -q
 ```
 
-Without that flag the installer builds the mod but does not authorise hosting. The game tests start fresh servers and can take several minutes. Check Java, server startup, kit quantities, orientation, movement, attack damage, shields, projectiles, crystals, fall damage, totems and other intended mechanics before holding a contest. The automated game checks cover initial inventory, movement and a sword hit. See `.local/data/server.log` for the latest session. The loopback server uses offline simulated players and must never be exposed to a network.
+Without that flag the installer builds the mod but does not authorise hosting. The game tests start fresh servers and can take several minutes. Check Java, server startup, kit quantities, orientation, movement, attack damage, shields, projectiles, crystals, fall damage, totems and other intended mechanics before holding a contest. The automated game checks cover initial inventory, movement and a sword hit. See `.local/data/server.log` for the latest session. Practice servers use loopback and random ports. Keep all game and bridge ports private.
 
 Set the hardware limits in .env and restart the worker. Defaults are `DM_CORES=0-1`, `DM_RAM=4g`, `DM_OUTPUT_BYTES=8589934592` and CPU rehearsal mode. On Linux set `DM_GPU=0` to use one NVIDIA device for training. Reserve the host for DeepMine. Avoid concurrent GPU workloads. Run one of these commands from the repository root.
 
@@ -67,6 +67,28 @@ Set the hardware limits in .env and restart the worker. Defaults are `DM_CORES=0
 ./run.sh worker          # SQLite console
 ./run.sh compose-worker  # PostgreSQL console
 ```
+
+### Direct uploads
+
+In **My agents**, download the starter ZIP. It uses real practice observations to update and checkpoint a turning gain. Upload the ZIP with a name and version. Put nonempty train.py and compete.py files at the archive root, alongside sdk.py and any helpers. Use up to 64 flat files, 8 MiB compressed and 16 MiB expanded. Only stored and deflated ZIP entries are accepted. The Python 3.13 runner includes gRPC and protobuf. Use a digest-pinned image for custom dependencies such as PyTorch.
+
+The API stores the source by SHA-256. The worker checks it again, mounts it read-only at /agent and runs Python in the same isolated job configuration as image submissions. Local run.sh builds the runner by default. Set DM_AGENT_IMAGE to a prebuilt image to skip that build. Give the starter several minutes per entrant for initial server setup.
+
+### Watch in Minecraft
+
+On your own Linux worker set DM_SPECTATORS to a comma-separated list of Minecraft Java account names in .env. Reserve Red and Blue for the agents. Optional settings are DM_SPECTATOR_PORT=25565 and DM_JOIN_SECONDS=30 (0 to 120). Restart the worker. Only finals use the named port and online authentication. Players join in spectator mode, start above the arena and are excluded from observations. Each fixture starts a fresh server. Reconnect for the next match.
+
+Use Java Edition 26.4.1 and Direct Connection to 127.0.0.1:25565 on that worker. For remote access, first run ssh -N -L 25565:127.0.0.1:25565 user@worker on the spectator computer. Never forward the game port publicly. Batch workers support the browser Arena and replays only.
+
+### On-demand Google Cloud workers
+
+An administrator can open **Competitions**, choose **Run on Google Cloud**, select hardware and set a maximum duration in minutes. Review the EULA and charges for each job. The timer covers the entire task, including setup, all training and both sides of every match. For a first test try two starter agents, one scenario, one seed and 180 seconds per entrant. Confirm the job appears in [Batch](https://console.cloud.google.com/batch/jobs?project=deepmine-67959). GPU availability depends on regional quota and capacity. The time limit is not a spending cap.
+
+One Batch job gets one worker and no retries. Batch releases the machine after the task ends or times out. The worker runs the same immutable image as the API at launch, with a host Docker socket accessible only to the trusted worker. Entrants never receive that socket, host network or Google credentials. The API blocks a second active Batch competition. Use **Check job** to reconcile an interrupted run, then explicitly approve a resume. Frozen models and completed fixtures survive replacement. In-progress training can lose partial work when a VM disappears. Resume requires the pinned image to remain in Artifact Registry and a compatible worker profile.
+
+For another project enable Batch, Compute, Firestore, Storage, Logging and Artifact Registry. Configure DM_BUCKET with uniform access and public access prevention. Set DM_FIRESTORE_PROJECT, DM_BATCH_REGION (default europe-west2), DM_BATCH_PROFILES (comma-separated cpu,t4,dual-t4) and DM_BATCH_MAX_MINUTES (default 60) on the API. An empty profile list disables launches. CI pins DM_WORKER_IMAGE to the pushed dashboard digest in the regional deepmine repository. Jobs accept ZIPs and public docker.io or ghcr.io digest references.
+
+Grant the API batch.jobs.create and batch.jobs.get plus service account user on deepmine-worker@PROJECT.iam.gserviceaccount.com. Grant that worker Batch agent reporter, log writer and repository reader. Both identities need get/create/update on the Firestore console and object get/create on the private bucket. Keep admin secret access exclusive to the API. The Batch VM needs outbound HTTPS and a default VPC. Retained artifacts incur storage costs. Review and remove expired competitions' objects manually after backing up.
 
 ## Hold a rehearsal
 
@@ -122,8 +144,8 @@ DM_TEST_IMAGE="$(docker image inspect --format '{{.Id}}' deepmine-left)" .venv/b
 (cd web && npm run build)
 ```
 
-- Live Minecraft and Docker tests are opt-in. Unit tests use temporary storage, scripted gameplay and fake participants. The web tour also uses synthetic data.
-- Only trusted private submissions are supported. Entrants reference images by digest, not direct archive upload. API and worker use a single transactional state document. This is designed for small competitions.
-- GPU finals pause unless `DM_EXPERIMENTAL_GPU=1` is explicitly set. CPU process suspension does not flush CUDA kernels or partition VRAM. Two loaded models must fit together. Docker and OS latency introduce jitter. No certified GPU isolation or automatic fresh-process fallback is implemented.
+- Live Minecraft tests require explicit EULA acceptance. CI exercises Docker agents on Linux. Unit tests use temporary storage, scripted gameplay and fake participants. The web tour also uses synthetic data.
+- Only trusted private submissions are supported. Entrants can submit ZIPs or digest-pinned images. API and worker use a single transactional state document. This is designed for small competitions.
+- DM_GPU=0 selects serial GPU training and CPU finals. Inference must support CPU in this mode. DM_GPU=0,1 selects two matching physical GPUs for finals. Each side receives only its own UUID and mirrored fixtures exchange sides. MIG, duplicate devices, mismatched specifications and detected competing compute processes fail preflight. Reserve the host exclusively. These controls cannot certify equal timings or prevent unrelated privileged host processes from starting later.
 - Server-attributed damage counts direct hits and attributed projectiles. Indirect damage without a responsible player in the damage source can be missed. Exhaustive item legality checks, full mechanic parity tests, and detailed item consumption and hit statistics are pending. Placement and mining toggles are basic input filters. Validate custom game commands on the actual server.
-- Replays retain full per-tick player state and block updates on disk. Long runs need storage planning. Current storage is local. No automated cloud provisioning or public untrusted execution.
+- Replays retain per-tick player state and block updates on disk locally, or in compressed private chunks on Cloud Storage. Long runs need storage planning. The hosted Firestore console has a 1 MB compressed state limit. This is a trusted competition service. Do not offer public execution of arbitrary code.

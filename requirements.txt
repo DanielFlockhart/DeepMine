@@ -1,5 +1,6 @@
 -r requirements-console.txt
 google-cloud-firestore==2.34.3
+google-cloud-storage==3.18.2
 psycopg[binary]>=3.2,<4
 grpcio>=1.70,<2
 protobuf>=5,<8

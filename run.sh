@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 cd "$(dirname "$0")"
-mkdir -p .local/data
+mkdir -p .local/data/sources
 if [[ ! -f .env ]]; then
     (umask 077; printf 'DM_ADMIN_CODE=%s\nDM_DB_PASSWORD=%s\nDM_UID=%s\nDM_GID=%s\n' "$(openssl rand -hex 20)" "$(openssl rand -hex 20)" "$(id -u)" "$(id -g)" >.env)
     echo "Use DM_ADMIN_CODE in .env to create the first administrator."
@@ -21,6 +21,9 @@ case "${1:-local}" in
     compose) docker compose up --build -d ;;
     worker|compose-worker)
         if [[ "$1" = compose-worker ]]; then export DATABASE_URL="postgresql://deepmine:$DM_DB_PASSWORD@127.0.0.1:5438/deepmine"; fi
+        if [[ -z "${DM_AGENT_IMAGE:-}" ]]; then
+            docker build -t deepmine-dashboard .
+        fi
         exec .venv/bin/python -m deepmine.worker ;;
     *) echo "Usage: ./run.sh [local|compose|worker|compose-worker]"; exit 2 ;;
 esac

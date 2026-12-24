@@ -1,18 +1,21 @@
 import asyncio
 import hashlib
 import hmac
+import io
 import json
 import os
 import secrets
 import time
+import zipfile
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
-from fastapi.responses import FileResponse, JSONResponse
-from pydantic import Field, StringConstraints
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from pydantic import Field, StrictBool, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
-from . import store, tour
+from . import artifacts, cloud, store, tour
 from .rules import Cup, Name, Scenario, Strict, presets, standings
 
 app = FastAPI(title="DeepMine")
@@ -168,7 +171,16 @@ def view(req):
             admin=is_admin,
             cups=raw,
             worker=d["worker"],
-            pollSeconds=30 if store.FIRESTORE_PROJECT else 0,
+            pollSeconds=(
+                3
+                if any(c["phase"] in ("Queued", "Training", "Finals") for c in raw.values())
+                else 30
+            )
+            if store.FIRESTORE_PROJECT
+            else 0,
+            uploads=artifacts.available(),
+            cloud=cloud.options() if is_admin else {},
+            batchMinutes=cloud.limit() if is_admin else 0,
             scenarios=presets() + d["scenarios"],
         )
 
@@ -219,7 +231,7 @@ Command = Annotated[
 class Entry(Strict):
     name: Name
     version: Name
-    image: Annotated[str, StringConstraints(pattern=r"^([a-z0-9./:_-]+@)?sha256:[0-9a-f]{64}$")]
+    image: Annotated[str, StringConstraints(pattern=r"^([a-z0-9][a-z0-9./:_-]*@)?sha256:[0-9a-f]{64}$")]
     training: Command
     inference: Command
     protocol: str = Field("v1", pattern="^v1$")
@@ -227,28 +239,147 @@ class Entry(Strict):
 
 @app.post("/api/cups/{cid}/entry")
 def submit(cid: str, e: Entry, name=Depends(user)):
+    register(cid, name, e.model_dump())
+
+
+def register(cid, name, fields):
     with store.transaction() as d:
         c = cup(d, cid)
         if c["phase"] != "Open":
             raise HTTPException(409, "Entries locked")
-        c["entries"][name] = dict(
-            **e.model_dump(), status="Submitted", elapsed=0, logs=[], metrics=[]
-        )
+        c["entries"][name] = dict(**fields, status="Submitted", elapsed=0, logs=[], metrics=[])
+
+
+@app.get("/api/starter.zip")
+def starter(_=Depends(user)):
+    stream = io.BytesIO()
+    base = Path(__file__).resolve().parent.parent / "example"
+    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as z:
+        for source, name in [
+            ("sdk.py", "sdk.py"),
+            ("practice_train.py", "train.py"),
+            ("compete.py", "compete.py"),
+        ]:
+            z.write(base / source, name)
+    return Response(
+        stream.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": "attachment; filename=deepmine-starter.zip"},
+    )
+
+
+@app.post("/api/cups/{cid}/upload")
+async def upload(cid: str, req: Request, agent: Name, version: Name, name=Depends(user)):
+    if not artifacts.available():
+        raise HTTPException(503, "Configure shared storage before uploading")
+
+    def check():
+        with store.transaction() as d:
+            if cup(d, cid)["phase"] != "Open":
+                raise HTTPException(409, "Entries locked")
+
+    await run_in_threadpool(check)
+    data = bytearray()
+    async for chunk in req.stream():
+        if len(data) + len(chunk) > artifacts.LIMIT:
+            raise HTTPException(413, "ZIP exceeds 8 MiB")
+        data.extend(chunk)
+    try:
+        digest = await run_in_threadpool(artifacts.save_source, bytes(data))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    fields = dict(
+        name=agent,
+        version=version,
+        archive=digest,
+        protocol="v1",
+        training=["python", "-u", "train.py"],
+        inference=["python", "-u", "compete.py"],
+    )
+    await run_in_threadpool(register, cid, name, fields)
+    return {"sha256": digest}
 
 
 @app.post("/api/cups/{cid}/start")
 def start(cid: str, _=Depends(admin)):
     with store.transaction() as d:
         c = cup(d, cid)
-        if c["phase"] == "Paused":
-            c["phase"] = c.pop("resume")
-            c.pop("error", None)
-        elif c["phase"] == "Open" and len(c["entries"]) >= 2:
-            c["phase"] = "Queued"
-        else:
-            raise HTTPException(
-                409, "Need an open competition with at least two entrants or a paused run"
-            )
+        if c.get("cloud"):
+            raise HTTPException(409, "Resume via Google Batch")
+        queue(c)
+
+
+def queue(c):
+    if c["phase"] == "Paused":
+        c["phase"] = c.pop("resume")
+        c.pop("error", None)
+    elif c["phase"] == "Open" and len(c["entries"]) >= 2:
+        c["phase"] = "Queued"
+    else:
+        raise HTTPException(
+            409, "Need an open competition with at least two entrants or a paused run"
+        )
+
+
+class Launch(Strict):
+    profile: str
+    minutes: int = Field(ge=1, le=1440)
+    accept_eula: StrictBool
+    approve_cost: StrictBool
+
+
+@app.post("/api/cups/{cid}/batch")
+def launch(cid: str, data: Launch, _=Depends(admin)):
+    if data.accept_eula is not True or data.approve_cost is not True:
+        raise HTTPException(400, "Minecraft EULA and cloud charges require approval")
+    with store.transaction() as d:
+        c = cup(d, cid)
+        if any(
+            other.get("cloud") and other["phase"] in ("Queued", "Training", "Finals")
+            for other in d["cups"].values()
+        ):
+            raise HTTPException(409, "A Batch competition is already active")
+        if c["phase"] == "Paused" and not c.get("cloud"):
+            raise HTTPException(409, "Resume on the original local worker")
+        queue(c)
+        try:
+            cloud.reserve(c, data.profile, data.minutes)
+            config = c["cloud"]
+            cloud.specification(cid, config)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    # Persist the unique assignment before submission. An ambiguous timeout
+    # must never trigger a second paid job.
+    try:
+        cloud.submit(cid, config)
+    except Exception as exc:
+        raise HTTPException(
+            502, "Batch submission unconfirmed. Check job status before retrying."
+        ) from exc
+    return config["job"]
+
+
+@app.post("/api/cups/{cid}/batch/status")
+def reconcile(cid: str, _=Depends(admin)):
+    with store.transaction() as d:
+        config = cup(d, cid).get("cloud")
+        if not config:
+            raise HTTPException(404, "No Batch job")
+    try:
+        status = cloud.status(config)
+    except Exception as exc:
+        raise HTTPException(502, "Batch status unavailable") from exc
+    if status in ("FAILED", "SUCCEEDED", "DELETED", "MISSING", "CANCELLED"):
+        with store.transaction() as d:
+            c = cup(d, cid)
+            if c.get("cloud") == config and c["phase"] in ("Queued", "Training", "Finals"):
+                c.update(
+                    resume=c["phase"],
+                    phase="Paused",
+                    spectator=None,
+                    error="Batch job ended early. Check the job logs before resuming.",
+                )
+    return status
 
 
 @app.get("/api/cups/{cid}/replay/{index}")
@@ -257,6 +388,39 @@ def replay(cid: str, index: int, offset: int = 0, _=Depends(user)):
         c = cup(d, cid)
         if index < 0 or index >= len(c["fixtures"]):
             raise HTTPException(404)
+        fixture = c["fixtures"][index]
+        finished = "winner" in fixture
+        active = c["phase"] == "Finals" and c.get("live") == index
+    if "recording" in fixture and artifacts.remote() is not None:
+        parts = fixture.get("parts")
+        if offset < 0:
+            if parts is None:
+                raise HTTPException(409, "Wait until this match finishes to download it")
+
+            def stream():
+                for n in range(parts):
+                    body = artifacts.read_part(cid, index, fixture, n)
+                    if body is None:
+                        raise RuntimeError("Recording incomplete")
+                    yield body
+
+            return StreamingResponse(
+                stream(),
+                media_type="application/x-ndjson",
+                headers={"Content-Disposition": f"attachment; filename={cid}-{index}.jsonl"},
+            )
+        if parts is not None and offset >= parts:
+            return dict(frames=[], offset=offset, done=True)
+        data = artifacts.read_part(cid, index, fixture, offset)
+        if data is None:
+            if not active:
+                raise HTTPException(404, "Recording unavailable")
+            return dict(frames=[], offset=offset, done=False)
+        return dict(
+            frames=[json.loads(line) for line in data.splitlines()],
+            offset=offset + 1,
+            done=parts == offset + 1,
+        )
     path = store.ROOT / cid / f"{index}.jsonl"
     if not path.exists():
         raise HTTPException(404, "Recording unavailable")
@@ -273,7 +437,11 @@ def replay(cid: str, index: int, offset: int = 0, _=Depends(user)):
             if not line.endswith(b"\n"):
                 break
             lines.append(json.loads(line))
-        return dict(frames=lines, offset=f.tell() if len(lines) == 200 else pos)
+        return dict(
+            frames=lines,
+            offset=f.tell() if len(lines) == 200 else pos,
+            done=finished and len(lines) < 200,
+        )
 
 
 @app.get("/api/catalog")

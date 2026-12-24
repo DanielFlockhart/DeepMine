@@ -5,6 +5,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import socket
 import subprocess
@@ -140,15 +141,39 @@ def commands(s):
 
 
 class Game:
-    def __init__(self, s, seed):
+    @staticmethod
+    def spectators():
+        names = os.getenv("DM_SPECTATORS", "")
+        if not names:
+            return None
+        if any(
+            not re.fullmatch("[A-Za-z0-9_]{1,16}", n) or n.lower() in ("red", "blue")
+            for n in names.split(",")
+        ):
+            raise RuntimeError("Set DM_SPECTATORS to comma-separated Minecraft names")
+        port = int(os.getenv("DM_SPECTATOR_PORT", "25565"))
+        wait = int(os.getenv("DM_JOIN_SECONDS", "30"))
+        if not (1024 <= port <= 65535 and 0 <= wait <= 120):
+            raise RuntimeError("Invalid spectator port or join window")
+        return dict(address=f"127.0.0.1:{port}", wait=wait)
+
+    def __init__(self, s, seed, spectators=None):
         self.scenario = s
         self.blocks = terrain(s, seed)
         self.stack = contextlib.ExitStack()
         try:
             path = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT)))
+            for directory in ["libraries", "versions"]:
+                (GAME / directory).mkdir(exist_ok=True)
             for name in ["mods", "libraries", "server.jar", "fabric-server-launch.jar", "versions"]:
-                if (GAME / name).exists():
-                    (path / name).symlink_to(GAME / name)
+                source = GAME / name
+                if source.exists():
+                    try:
+                        (path / name).symlink_to(source, target_is_directory=source.is_dir())
+                    except OSError:
+                        if os.name != "nt":
+                            raise
+                        (shutil.copytree if source.is_dir() else shutil.copy2)(source, path / name)
             if not (GAME / "eula.txt").is_file():
                 raise RuntimeError("Run bridge/setup.py with EULA acceptance")
             shutil.copy(GAME / "eula.txt", path)
@@ -157,8 +182,13 @@ class Game:
             sock.listen()
             sock.settimeout(1)
             (path / "server.properties").write_text(f"""server-ip=127.0.0.1
-server-port=0
-online-mode=false
+server-port={spectators["address"].split(":")[1] if spectators else 0}
+online-mode={str(bool(spectators)).lower()}
+gamemode=spectator
+enable-rcon=false
+enable-query=false
+enable-command-block=false
+allow-flight=true
 level-type=minecraft:flat
 generate-structures=false
 level-seed={seed}
@@ -173,6 +203,8 @@ spawn-protection=0
                 [
                     "java",
                     "-Xmx3G",
+                    "-Ddm.viewers=" + (os.environ["DM_SPECTATORS"] if spectators else ""),
+                    "-Ddm.join=" + str(spectators["wait"] if spectators else 0),
                     f"-Ddm.port={sock.getsockname()[1]}",
                     "-jar",
                     "fabric-server-launch.jar",
@@ -198,7 +230,7 @@ spawn-protection=0
                     if p.poll() is not None or time.monotonic() > deadline:
                         raise RuntimeError("Minecraft startup failed, see server.log")
             self.stack.enter_context(conn)
-            conn.settimeout(120)
+            conn.settimeout(180 + (spectators["wait"] if spectators else 0))
             self.file = self.stack.enter_context(conn.makefile("rwb"))
             self.frame = self.request(dict(scenario=s, blocks=self.blocks, commands=commands(s)))
             catalog = self.frame.pop("catalog")
@@ -233,11 +265,18 @@ def practice(directory, c):
     def play(req, ctx):
         data = MessageToDict(req)
         if "reset" in data:
+            index = data["reset"]
+            if (
+                type(index) not in (int, float)
+                or not 0 <= index < len(c["scenarios"])
+                or int(index) != index
+            ):
+                ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Unknown scenario")
             if games:
                 games.pop().close()
             games.append(Game(c["scenarios"][int(data["reset"])], int(data.get("seed", 0))))
         elif games:
-            if len(data["actions"]) != 2:
+            if not isinstance(data.get("actions"), list) or len(data["actions"]) != 2:
                 ctx.abort(grpc.StatusCode.INVALID_ARGUMENT, "Two actions required")
             games[0].step([Action(**a).checked(games[0].scenario) for a in data["actions"]])
         else:
@@ -246,7 +285,8 @@ def practice(directory, c):
         out.update(games[0].frame)
         return out
 
-    server = grpc.server(ThreadPoolExecutor(max_workers=1))
+    executor = ThreadPoolExecutor(max_workers=1)
+    server = grpc.server(executor, maximum_concurrent_rpcs=1)
     server.add_generic_rpc_handlers(
         (
             grpc.method_handlers_generic_handler(
@@ -269,5 +309,6 @@ def practice(directory, c):
         yield
     finally:
         server.stop(0).wait()
+        executor.shutdown(wait=True)
         if games:
             games[0].close()

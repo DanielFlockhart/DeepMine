@@ -48,7 +48,8 @@ const icons = [
 ];
 const landscape = skyline();
 const staticTour =
-  typeof document !== "undefined" && document.documentElement.hasAttribute("data-tour");
+  typeof document !== "undefined" &&
+  document.documentElement.hasAttribute("data-tour");
 
 async function sample(name: string) {
   const response = await fetch("/" + name + ".json");
@@ -85,8 +86,12 @@ async function api(url: string, data?: any) {
       ? { cache: "no-store" }
       : {
           method: "POST",
-          headers: { "Content-Type": "application/json", "X-DeepMine": "1" },
-          body: JSON.stringify(data),
+          headers: {
+            "Content-Type":
+              data instanceof File ? "application/zip" : "application/json",
+            "X-DeepMine": "1",
+          },
+          body: data instanceof File ? data : JSON.stringify(data),
         },
   );
   const payload = await r.json();
@@ -236,7 +241,8 @@ function Studio({ data, action }: any) {
       () =>
         (staticTour
           ? sample("preview-" + data.scenarios.indexOf(s))
-          : api("preview", s))
+          : api("preview", s)
+        )
           .then((b) => {
             if (!dead) map(b);
           })
@@ -520,8 +526,8 @@ function Watch({ cup, index, tour }: any) {
           offset = r.offset;
           fail("");
         }
-        if (!tour && (r.frames.length === 200 || !("winner" in f)))
-          timeout = setTimeout(more, r.frames.length === 200 ? 5 : 700);
+        if (!tour && !r.done)
+          timeout = setTimeout(more, r.frames.length ? 20 : 1200);
       } catch {
         if (!dead) {
           fail("Waiting for the first frame…");
@@ -566,6 +572,14 @@ function Watch({ cup, index, tour }: any) {
       <Head title={cup.scenarios[f.style].name + "  /  Round " + (index + 1)}>
         <Chip>Tick {t}</Chip>
       </Head>
+      {cup.spectator && cup.live === index && (
+        <p>
+          Minecraft Java 26.4.1 - Connect to{" "}
+          <code>{cup.spectator.address}</code> on the worker or through an SSH
+          tunnel. Approved players have {cup.spectator.wait}s to join before the
+          duel.
+        </p>
+      )}
       {error}
       {frame && (
         <>
@@ -624,7 +638,7 @@ function Watch({ cup, index, tour }: any) {
                 </option>
               ))}
             </select>
-            {!tour && (
+            {!tour && "winner" in f && (
               <a href={"/api/" + url + "?offset=-1"}>Download replay</a>
             )}
           </div>
@@ -715,6 +729,212 @@ const example = stringify({
   inference: ["python", "compete.py"],
   protocol: "v1",
 });
+function Upload({ cup, entry, action }: any) {
+  const [file, choose] = state<File>(),
+    [busy, setBusy] = state(false);
+  return (
+    <section>
+      <Head title="Upload a Python agent">
+        <a href="/api/starter.zip">Download starter ZIP</a>
+      </Head>
+      <p>
+        Include train.py and compete.py at the top level. Up to 8 MiB
+        compressed, 16 MiB expanded. The starter uses Minecraft practice and
+        needs time for the server to start.
+      </p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!file || busy) return;
+          const fields = new FormData(e.currentTarget);
+          const query = new URLSearchParams({
+            agent: String(fields.get("agent")),
+            version: String(fields.get("version")),
+          });
+          setBusy(true);
+          try {
+            await action(
+              "cups/" + cup.id + "/upload?" + query,
+              file,
+              "Agent uploaded",
+            );
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="fields">
+          <label>
+            Agent name
+            <input
+              name="agent"
+              required
+              maxLength={55}
+              defaultValue={entry?.name}
+            />
+          </label>
+          <label>
+            Version
+            <input
+              name="version"
+              required
+              maxLength={55}
+              defaultValue={entry?.version || "1.0"}
+            />
+          </label>
+          <label>
+            Python ZIP
+            <input
+              type="file"
+              accept=".zip"
+              required
+              onChange={(e) => choose(e.target.files?.[0])}
+            />
+          </label>
+        </div>
+        {file && file.size > 8388608 && <p>Choose a ZIP smaller than 8 MiB.</p>}
+        <button
+          className="primary"
+          disabled={busy || !file || file.size > 8388608}
+        >
+          {busy ? "Uploading..." : entry ? "Replace with ZIP" : "Submit ZIP"}
+        </button>
+      </form>
+      {entry?.archive && (
+        <p>
+          Source SHA-256{" "}
+          <code style={{ overflowWrap: "anywhere" }}>{entry.archive}</code>
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Batch({ cup, data, action }: any) {
+  const [busy, setBusy] = state(false);
+  const path = "cups/" + cup.id + "/batch";
+  if (cup.cloud && cup.phase !== "Paused")
+    return (
+      <p>
+        Google Batch <code>{cup.cloud.job}</code> ({cup.cloud.profile},{" "}
+        {cup.cloud.minutes} min)
+        {cup.phase !== "Finished" && (
+          <button
+            onClick={() =>
+              action(path + "/status", {}, "", (s: string) =>
+                alert("Batch job " + s.toLowerCase()),
+              )
+            }
+          >
+            Check job
+          </button>
+        )}
+      </p>
+    );
+  if (
+    !Object.keys(data.cloud || {}).length ||
+    !(cup.phase === "Open" || (cup.phase === "Paused" && cup.cloud))
+  )
+    return null;
+  return (
+    <details>
+      <summary>Run on Google Cloud</summary>
+      <p>
+        One temporary machine runs training and finals. The time limit includes
+        startup and applies to the whole competition. Google charges for
+        compute, storage and network usage.
+      </p>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          const fields = new FormData(e.currentTarget);
+          const minutes = Number(fields.get("minutes")),
+            profile = fields.get("profile");
+          if (
+            !confirm(
+              "Lock entries and launch a paid " +
+                profile +
+                " job for up to " +
+                minutes +
+                " minutes?",
+            )
+          )
+            return;
+          setBusy(true);
+          try {
+            await action(
+              path,
+              {
+                profile,
+                minutes,
+                accept_eula: fields.has("eula"),
+                approve_cost: fields.has("cost"),
+              },
+              "Batch job submitted",
+            );
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        <div className="fields">
+          <label>
+            Hardware
+            <select name="profile">
+              {Object.entries(data.cloud)
+                .filter(([k]) => !cup.cloud || k === cup.cloud.profile)
+                .map(([k, m]: any) => (
+                  <option key={k} value={k}>
+                    {k === "cpu"
+                      ? "CPU"
+                      : k === "t4"
+                        ? "T4 training, CPU finals"
+                        : "Two T4 GPUs"}{" "}
+                    ({m})
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            Maximum minutes
+            <input
+              name="minutes"
+              type="number"
+              min={1}
+              max={data.batchMinutes}
+              required
+              defaultValue={Math.min(30, data.batchMinutes)}
+            />
+          </label>
+        </div>
+        <p>
+          <label>
+            <input type="checkbox" name="eula" required /> I accept the{" "}
+            <a
+              target="_blank"
+              rel="noreferrer"
+              href="https://www.minecraft.net/en-us/eula"
+            >
+              Minecraft EULA
+            </a>{" "}
+            for this job.
+          </label>
+        </p>
+        <p>
+          <label>
+            <input type="checkbox" name="cost" required /> I authorize Google
+            Cloud charges for this run.
+          </label>
+        </p>
+        <button disabled={busy || Object.keys(cup.entries).length < 2}>
+          {busy ? "Submitting..." : "Launch paid job"}
+        </button>
+      </form>
+    </details>
+  );
+}
+
 export default function App() {
   const [data, load] = state<any>(),
     [page, go] = state(0),
@@ -726,8 +946,8 @@ export default function App() {
     [query, search] = state(""),
     [form, edit] = state<any>({
       name: "",
-      seconds: 86400,
-      seeds: 5,
+      seconds: 180,
+      seeds: 1,
       deadline: 50,
       misses: 20,
     }),
@@ -1057,6 +1277,7 @@ export default function App() {
                       "Waiting for submissions"}
                   </p>
                   {c.error && <p>{c.error}</p>}
+                  {data.admin && <Batch cup={c} data={data} action={action} />}
                   <div className="buttons">
                     <button
                       onClick={() => {
@@ -1066,21 +1287,25 @@ export default function App() {
                     >
                       View entries
                     </button>
-                    {data.admin && ["Open", "Paused"].includes(c.phase) && (
-                      <button
-                        className="primary"
-                        onClick={() => {
-                          if (
-                            confirm(
-                              "Lock submissions and queue this competition?",
+                    {data.admin &&
+                      !c.cloud &&
+                      ["Open", "Paused"].includes(c.phase) && (
+                        <button
+                          className="primary"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "Lock submissions and queue this competition?",
+                              )
                             )
-                          )
-                            action("cups/" + c.id + "/start", {});
-                        }}
-                      >
-                        {c.phase === "Open" ? "Lock & queue" : "Resume"}
-                      </button>
-                    )}
+                              action("cups/" + c.id + "/start", {});
+                          }}
+                        >
+                          {c.phase === "Open"
+                            ? "Queue on own worker"
+                            : "Resume"}
+                        </button>
+                      )}
                     <button onClick={() => saveFile(c, c.name)}>
                       Export manifest
                     </button>
@@ -1162,6 +1387,9 @@ export default function App() {
                   ])}
                 />
               </section>
+              {cup.phase === "Open" && data.uploads && (
+                <Upload key={cup.id} cup={cup} entry={entry} action={action} />
+              )}
               {cup.phase === "Open" && (
                 <section>
                   <Head title="Submit a Docker image" />
@@ -1207,7 +1435,11 @@ export default function App() {
           {page === 5 &&
             cup &&
             (cup.live != null && cup.phase === "Finals" ? (
-              <Watch cup={cup} key={cup.id + cup.live} index={cup.live} />
+              <Watch
+                cup={cup}
+                key={cup.id + cup.live + cup.fixtures[cup.live].recording}
+                index={cup.live}
+              />
             ) : (
               <section>
                 <Head title="No live duel" />

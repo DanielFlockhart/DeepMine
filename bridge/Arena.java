@@ -32,6 +32,25 @@ public final class Arena {
     static boolean[][] held=new boolean[2][3];
     static int age=0,step=0;
     static boolean ready=false;
+    static final Set<String> viewers = new HashSet<>(Arrays.asList(
+        System.getProperty("dm.viewers", "").toLowerCase(Locale.ROOT).split(",")));
+    static final Set<ServerPlayer> joined = Collections.newSetFromMap(new WeakHashMap<>());
+    static long startAt;
+
+    static void spectators(MinecraftServer server) {
+        for(ServerPlayer viewer : List.copyOf(server.getPlayerList().getPlayers())) {
+            if(viewer instanceof EntityPlayerMPFake) continue;
+            String name = viewer.getGameProfile().name();
+            if(!viewers.contains(name.toLowerCase(Locale.ROOT))) {
+                viewer.connection.disconnect(net.minecraft.network.chat.Component.literal("Private arena"));
+                continue;
+            }
+            if(!viewer.isSpectator()) viewer.setGameMode(GameType.SPECTATOR);
+            if(joined.add(viewer))
+                server.getCommands().performPrefixedCommand(server.createCommandSourceStack(level),
+                    "execute in minecraft:"+rules.get("dimension").getAsString()+" run tp "+name+" 0 107 -5 0 38");
+        }
+    }
     static String[] names={"Red","Blue"};
 
     static List<Object> changes=new ArrayList<>();
@@ -104,6 +123,9 @@ public final class Arena {
             for(int y=b.get(1).getAsInt();y<=b.get(3).getAsInt();y++)
                 level.setBlock(new BlockPos(b.get(0).getAsInt(),100+y,b.get(2).getAsInt()),state,2);
         }
+        startAt=System.nanoTime()+Integer.getInteger("dm.join",0)*1000000000L;
+    }
+    static void spawn(MinecraftServer server) throws IOException {
         carpet.CarpetSettings.allowSpawningOfflinePlayers=true;
         for(int i=0;i<2;i++)
             if(!EntityPlayerMPFake.createFake(names[i],server,new Vec3((2*i-1)*(number("distance")/2)+.5,101,.5),180*i-90,0,level.dimension(),GameType.SURVIVAL,false))
@@ -142,7 +164,7 @@ public final class Arena {
         List<Object> nearby=new ArrayList<>(),rays=new ArrayList<>();
         Vec3 eye=p.getEyePosition();
         for(Entity e:level.getAllEntities()){
-            if(e!=p && e.distanceToSqr(p)<=48*48 && p.getLookAngle().dot(e.getEyePosition().subtract(eye).normalize())>=.5 && p.hasLineOfSight(e))
+            if(e!=p && !e.isSpectator() && e.distanceToSqr(p)<=48*48 && p.getLookAngle().dot(e.getEyePosition().subtract(eye).normalize())>=.5 && p.hasLineOfSight(e))
                 nearby.add(body(e));
         }
         for(int x=-6;x<=6;x++)for(int y=-4;y<=4;y++){
@@ -182,10 +204,17 @@ public final class Arena {
         try{
             if(++age<5)return;
             if(setup==null){launch(server);return;}
+            spectators(server);
+            if(startAt!=0){
+                if(System.nanoTime()<startAt)return;
+                startAt=0;
+                spawn(server);
+                return;
+            }
             if(!ready){
                 for(int i=0;i<2;i++){
                     players[i]=server.getPlayerList().getPlayerByName(names[i]);
-                    if(players[i]==null)return;
+                    if(!(players[i] instanceof EntityPlayerMPFake))return;
                 }
                 for(var cmd:setup.getAsJsonArray("commands"))
                     server.getCommands().performPrefixedCommand(server.createCommandSourceStack(level),cmd.getAsString());

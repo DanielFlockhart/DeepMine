@@ -77,10 +77,10 @@ def main():
             check=True,
         )
         with zipfile.ZipFile(mods / "deepmine.jar", "w") as mod:
-            for f in output.rglob("*.class"):
-                mod.write(f, f.relative_to(output))
-            for f in src.glob("*.json"):
-                mod.write(f, f.name)
+            for f in sorted(output.rglob("*.class")):
+                mod.writestr(zipfile.ZipInfo(f.relative_to(output).as_posix()), f.read_bytes())
+            for f in sorted(src.glob("*.json")):
+                mod.writestr(zipfile.ZipInfo(f.name), f.read_bytes())
     if args.accept_eula:
         (dest / "eula.txt").write_text("eula=true\n")
 

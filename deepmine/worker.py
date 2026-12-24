@@ -8,6 +8,7 @@ import math
 import os
 import platform
 import queue
+import secrets
 import select
 import subprocess
 import tempfile
@@ -16,6 +17,7 @@ import time
 import traceback
 from pathlib import Path
 
+from . import artifacts, hardware, store
 from .game import GAME, Action, Game, practice
 from .rules import lock, outcome
 from .store import ROOT, transaction
@@ -26,24 +28,8 @@ def docker(*args):
 
 
 def profile():
-    gpu = os.getenv("DM_GPU", "")
-    ident = (
-        subprocess.check_output(
-            [
-                "nvidia-smi",
-                "-i",
-                gpu,
-                "--query-gpu=uuid,name,driver_version",
-                "--format=csv,noheader",
-            ],
-            text=True,
-        ).strip()
-        if gpu
-        else "CPU rehearsal"
-    )
     return dict(
-        gpu=gpu,
-        device=ident,
+        **hardware.selection(),
         cpu=os.getenv("DM_CORES", "0-1"),
         ram=os.getenv("DM_RAM", "4g"),
         machine=platform.node(),
@@ -71,12 +57,48 @@ def container_args(p):
         "--memory=" + p["ram"],
         "--memory-swap=" + p["ram"],
         "--log-driver=none",
+        "--env=NVIDIA_VISIBLE_DEVICES=" + (p["gpu"] or "void"),
+        "--env=NVIDIA_DRIVER_CAPABILITIES=compute,utility",
     ] + (["--gpus=device=" + p["gpu"]] if p["gpu"] else [])
 
 
+def mutate(cid, write):
+    for attempt in range(8):
+        try:
+            with transaction() as d:
+                write(d["cups"][cid])
+            return
+        except store.StateConflict:
+            time.sleep(0.05 * (attempt + 1))
+    raise RuntimeError("Console is busy. Resume the competition.")
+
+
 def update(cid, **fields):
-    with transaction() as d:
-        d["cups"][cid].update(fields)
+    mutate(cid, lambda cup: cup.update(fields))
+
+
+def source_args(e, stack):
+    if "archive" not in e:
+        return []
+    folder = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT)))
+    artifacts.prepare(e["archive"], folder)
+    return ["-v", f"{folder}:/agent:ro", "--workdir=/agent", "-e", "PYTHONDONTWRITEBYTECODE=1"]
+
+
+def restore(c, name, e):
+    model = ROOT / c["id"] / name / "model"
+    b = artifacts.remote()
+    if not model.exists() and b is not None:
+        model.parent.mkdir(parents=True, exist_ok=True)
+        key = artifacts.model_key(c["id"], name, e["hash"])
+        with tempfile.NamedTemporaryFile(dir=model.parent, delete=False) as tmp:
+            b.blob(key).download_to_file(tmp)
+        path = Path(tmp.name)
+        path.chmod(0o444)
+        if checkpoint(path) != e["hash"]:
+            raise RuntimeError("Model changed in storage")
+        path.replace(model)
+    return model
 
 
 def checkpoint(path):
@@ -123,18 +145,19 @@ def train(c, name, e):
     base.chmod(0o777)
 
     def save():
-        with transaction() as d:
-            d["cups"][c["id"]]["entries"][name] = e
+        mutate(c["id"], lambda cup: cup["entries"].update({name: e}))
 
-    with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+    with contextlib.ExitStack() as stack, tempfile.TemporaryDirectory(dir=ROOT) as temp:
         folder = Path(temp)
         folder.chmod(0o755)
         (folder / "scenarios.json").write_text(json.dumps(c["scenarios"]))
+        (folder / "scenarios.json").chmod(0o444)
         cmd = e["training"]
         job = docker(
             "create",
             "-i",
             *container_args(c["profile"]),
+            *source_args(e, stack),
             "-v",
             f"{base}:/output",
             "-v",
@@ -153,6 +176,16 @@ def train(c, name, e):
                 save()
                 start = last = time.monotonic()
                 proc, q = spawn(job)
+
+                def expire():
+                    if proc.poll() is None:
+                        with contextlib.suppress(subprocess.CalledProcessError):
+                            docker("kill", job)
+
+                timer = threading.Timer(
+                    max(0, c["seconds"] - prior - time.monotonic() + start), expire
+                )
+                timer.start()
                 try:
                     while True:
                         elapsed = prior + time.monotonic() - start
@@ -161,7 +194,10 @@ def train(c, name, e):
                         try:
                             _, line = q.get(timeout=min(0.5, c["seconds"] - elapsed))
                             if not line:
-                                if proc.wait(timeout=3):
+                                if (
+                                    proc.wait(timeout=3)
+                                    and time.monotonic() - start + prior < c["seconds"]
+                                ):
                                     raise RuntimeError("Training failed")
                                 break
                             text = line.decode(errors="replace").strip()
@@ -170,6 +206,7 @@ def train(c, name, e):
                                 if (
                                     not isinstance(data, dict)
                                     or len(data) > 32
+                                    or any(len(k) > 64 for k in data)
                                     or not all(
                                         type(v) in [float, int] and math.isfinite(v)
                                         for v in data.values()
@@ -190,21 +227,30 @@ def train(c, name, e):
                             enforce_quota(base)
                 finally:
                     e["elapsed"] = min(c["seconds"], prior + time.monotonic() - start)
-                    if proc.poll() is None:
-                        docker("kill", job)
+                    timer.cancel()
+                    expire()
+                    timer.join()
                     proc.wait(timeout=10)
                     save()
         finally:
             docker("rm", "-f", job)
     enforce_quota(base)
-    e.update(status="Frozen", hash=checkpoint(base / "model"))
+    digest = checkpoint(base / "model")
+    b = artifacts.remote()
+    if b is not None:
+        from google.api_core.exceptions import PreconditionFailed
+
+        key = artifacts.model_key(c["id"], name, digest)
+        with contextlib.suppress(PreconditionFailed):
+            b.blob(key).upload_from_filename(str(base / "model"), if_generation_match=0)
+    e.update(status="Frozen", hash=digest)
     save()
 
 
 class Agent:
     def __init__(self, c, name, stack):
         e = c["entries"][name]
-        model = ROOT / c["id"] / name / "model"
+        model = restore(c, name, e)
         if checkpoint(model) != e["hash"]:
             raise RuntimeError("Model changed")
         cmd = e["inference"]
@@ -212,6 +258,7 @@ class Agent:
             "create",
             "-i",
             *container_args(c["profile"]),
+            *source_args(e, stack),
             "-v",
             f"{model}:/model:ro",
             "--entrypoint",
@@ -286,13 +333,22 @@ def fight(c, index, game_type=Game, agent_type=Agent):
     seed = c["secret"][f["style"]][f["seedIndex"]]
     misses = [0, 0]
     with contextlib.ExitStack() as stack:
-        game = game_type(s, seed)
+        (ROOT / c["id"]).mkdir(parents=True, exist_ok=True)
+        spectators = Game.spectators() if game_type is Game else None
+        if spectators:
+            update(c["id"], spectator=spectators)
+        game = game_type(s, seed, spectators) if spectators else game_type(s, seed)
         stack.callback(game.close)
-        agents = [agent_type(c, name, stack) for name in f["sides"]]
+        hardware.assert_idle(c.get("profile", {}).get("devices", []))
+        agents = [
+            agent_type({**c, "profile": hardware.for_side(c.get("profile", {}), i)}, name, stack)
+            for i, name in enumerate(f["sides"])
+        ]
+        recorder = artifacts.Recorder(stack, c["id"], index, f)
         file = stack.enter_context(open(ROOT / c["id"] / f"{index}.jsonl", "w"))
 
         def record(t, **extras):
-            file.write(
+            line = (
                 json.dumps(
                     dict(
                         tick=t,
@@ -303,7 +359,9 @@ def fight(c, index, game_type=Game, agent_type=Agent):
                 )
                 + "\n"
             )
+            file.write(line)
             file.flush()
+            recorder.append(line)
 
         record(0, blocks=game.blocks)
         forfeits = []
@@ -329,6 +387,7 @@ def fight(c, index, game_type=Game, agent_type=Agent):
             record(t + 1, actions=actions, wallMs=timings)
             if not all(game.frame["alive"]):
                 break
+        recorder.finish()
         damage = game.frame["damage"]
         winner, reason = outcome(game.frame["alive"], damage, forfeits)
         f.update(
@@ -346,31 +405,54 @@ def run(c):
     p = profile()
     if not (GAME / "eula.txt").is_file():
         raise RuntimeError("Minecraft EULA acceptance required before scheduling")
+    if any("archive" in e for e in c["entries"].values()):
+        runtime = os.environ.get("DM_AGENT_IMAGE", "deepmine-dashboard")
+        p["runner"] = docker("image", "inspect", "--format", "{{.Id}}", runtime)
+        for e in c["entries"].values():
+            if "archive" in e:
+                e["image"] = p["runner"]
     if c["phase"] == "Queued":
         for e in c["entries"].values():
             if "@" in e["image"]:
+                if e["image"].startswith("-"):
+                    raise RuntimeError("Invalid image repository")
+                if c.get("cloud") and e["image"].split("/")[0] not in (
+                    "ghcr.io",
+                    "docker.io",
+                    "registry-1.docker.io",
+                ):
+                    raise RuntimeError("Use a public docker.io or ghcr.io digest on Batch")
                 docker("pull", e["image"])
             docker("image", "inspect", "--format", "{{.Id}}", e["image"])
         c["phase"] = "Open"
         lock(c, p)
         update(cid, **{k: v for k, v in c.items() if k != "id"})
-    elif c["profile"] != p:
-        raise RuntimeError("Worker profile changed")
+    else:
+        previous = c["profile"]
+        if c.get("cloud"):
+            for key in ("machine", "devices", "gpu"):
+                previous[key] = p[key]
+        if previous != p:
+            raise RuntimeError("Worker profile changed")
+        update(cid, profile=p)
+        for e in c["entries"].values():
+            if "@" in e["image"]:
+                docker("pull", e["image"])
     for name, e in c["entries"].items():
         if e["status"] != "Frozen":
             if e["elapsed"] >= c["seconds"]:
                 raise RuntimeError("Training budget exhausted")
+            hardware.assert_idle(p.get("devices", []))
             train(c, name, e)
-    if p["gpu"] and os.getenv("DM_EXPERIMENTAL_GPU") != "1":
-        raise RuntimeError("GPU isolation unverified. Experimental mode required")
     update(cid, phase="Finals")
     for index, f in enumerate(c["fixtures"]):
         if "winner" in f:
             continue
-        update(cid, live=index)
+        f["recording"] = secrets.token_hex(8)
+        update(cid, live=index, fixtures=c["fixtures"], spectator=None)
         fight(c, index)
         update(cid, fixtures=c["fixtures"])
-    update(cid, phase="Finished", live=None)
+    update(cid, phase="Finished", live=None, spectator=None)
 
 
 def main():
@@ -396,33 +478,54 @@ def main():
                     ).strip()
             except Exception:
                 info = {"status": "Check Docker and bridge installation"}
-            with transaction() as d:
-                d["worker"] = dict(**info, lastSeen=time.time())
+            with contextlib.suppress(store.StateConflict):
+                with transaction() as d:
+                    d["worker"] = dict(**info, lastSeen=time.time())
             time.sleep(5)
 
+    target = os.getenv("DM_CUP_ID")
+    job = os.getenv("DM_JOB_ID")
     threading.Thread(target=heartbeat, daemon=True).start()
     while True:
         with transaction() as d:
             c = next(
-                (v for v in d["cups"].values() if v["phase"] in ["Queued", "Training", "Finals"]),
+                (
+                    v
+                    for v in d["cups"].values()
+                    if v["phase"] in ["Queued", "Training", "Finals"]
+                    and (
+                        v["id"] == target and job and v.get("cloud", {}).get("job") == job
+                        if target
+                        else not v.get("cloud")
+                    )
+                ),
                 None,
             )
         if not c:
+            if target:
+                raise RuntimeError("Cloud job no longer scheduled")
             time.sleep(2)
             continue
         try:
             run(c)
         except Exception as exc:
             traceback.print_exc()
-            with transaction() as d:
-                failed = d["cups"][c["id"]]
+
+            def pause(failed, error=exc):
                 failed.update(
                     resume=failed["phase"],
                     phase="Paused",
-                    error=str(exc)[:200]
-                    if isinstance(exc, RuntimeError)
+                    spectator=None,
+                    error=str(error)[:200]
+                    if isinstance(error, RuntimeError)
                     else "Worker error. See operator logs.",
                 )
+
+            mutate(c["id"], pause)
+            if target:
+                raise
+        if target:
+            return
 
 
 if __name__ == "__main__":

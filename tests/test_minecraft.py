@@ -37,3 +37,31 @@ def test_sword_damage():
                 break
         assert game.frame["damage"][0] > 0
         assert game.frame["damage"][1] == 0
+
+
+def test_real_practice_grpc(tmp_path, monkeypatch):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    import grpc
+    from google.protobuf.struct_pb2 import Struct
+
+    from deepmine.game import practice
+
+    monkeypatch.setenv("DM_SPECTATORS", "TrustedViewer")
+    with TemporaryDirectory(dir="/tmp") as folder:
+        with practice(Path(folder), dict(scenarios=presets()[:1])):
+            with grpc.insecure_channel("unix:" + folder + "/game.sock") as channel:
+                rpc = channel.unary_unary(
+                    "/deepmine.Practice/Play",
+                    request_serializer=Struct.SerializeToString,
+                    response_deserializer=Struct.FromString,
+                )
+                reset = Struct()
+                reset.update(dict(reset=0, seed=7))
+                first = rpc(reset, timeout=360)
+                action = Struct()
+                action.update(dict(actions=[dict(forward=1), {}]))
+                for _ in range(5):
+                    last = rpc(action, timeout=30)
+                assert last["players"][0]["pos"][0] > first["players"][0]["pos"][0]
