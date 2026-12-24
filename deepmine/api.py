@@ -17,6 +17,26 @@ from .rules import Cup, Name, Scenario, Strict, presets, standings
 
 app = FastAPI(title="DeepMine")
 
+if os.getenv("K_SERVICE"):
+    if not store.FIRESTORE_PROJECT or store.URL or os.getenv("FIRESTORE_EMULATOR_HOST"):
+        raise RuntimeError("Cloud Run requires DM_FIRESTORE_PROJECT and a live Firestore database")
+    if len(os.getenv("DM_ADMIN_CODE", "").strip()) < 32:
+        raise RuntimeError("Configure a fresh DM_ADMIN_CODE in Secret Manager")
+    os.environ["DM_HTTPS"] = "1"
+    # Verify access before Cloud Run sends traffic to this revision.
+    with store.transaction():
+        pass
+
+
+@app.exception_handler(store.StateConflict)
+async def conflict(req, exc):
+    return JSONResponse({"detail": "Data changed. Refresh and try again."}, 409)
+
+
+@app.exception_handler(store.StateFull)
+async def full(req, exc):
+    return JSONResponse({"detail": "Console storage limit reached."}, 507)
+
 
 def key(s):
     return hashlib.sha256(s.encode()).hexdigest()
@@ -34,6 +54,8 @@ def identity(req, d):
 
 
 def user(req: Request):
+    if not req.cookies.get("dm"):
+        raise HTTPException(401, "Please sign in")
     with store.transaction() as d:
         return identity(req, d)
 
@@ -82,6 +104,7 @@ def login(data: Login, res: Response):
         elif not hmac.compare_digest(u["hash"], password(data.password, u["salt"])):
             raise HTTPException(403, "Invalid credentials")
         token = secrets.token_urlsafe()
+        d["sessions"] = {k: v for k, v in d["sessions"].items() if v[1] > time.time()}
         d["sessions"][key(token)] = [data.name, time.time() + 86400]
         res.set_cookie(
             "dm",
@@ -115,8 +138,11 @@ def cup(d, cid):
     return d["cups"][cid]
 
 
-def view(name):
+def view(req):
+    if not req.cookies.get("dm"):
+        raise HTTPException(401, "Please sign in")
     with store.transaction() as d:
+        name = identity(req, d)
         raw = json.loads(json.dumps(d["cups"]))
         is_admin = d["users"][name]["admin"]
         for c in raw.values():
@@ -135,24 +161,26 @@ def view(name):
             admin=is_admin,
             cups=raw,
             worker=d["worker"],
+            pollSeconds=30 if store.FIRESTORE_PROJECT else 0,
             scenarios=presets() + d["scenarios"],
         )
 
 
 @app.get("/api/state")
-def state(name=Depends(user)):
-    return view(name)
+def state(req: Request):
+    return view(req)
 
 
 @app.websocket("/api/events")
 async def events(ws: WebSocket):
+    if store.FIRESTORE_PROJECT:
+        await ws.close()
+        return
     await ws.accept()
     last = None
     try:
         while True:
-            with store.transaction() as d:
-                name = identity(ws, d)
-            data = await run_in_threadpool(view, name)
+            data = await run_in_threadpool(view, ws)
             if data != last:
                 await ws.send_json(data)
             last = data

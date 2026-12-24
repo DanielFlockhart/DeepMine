@@ -47,6 +47,14 @@ const icons = [
   FiSettings,
 ];
 const landscape = skyline();
+const staticTour =
+  typeof document !== "undefined" && document.documentElement.hasAttribute("data-tour");
+
+async function sample(name: string) {
+  const response = await fetch("/" + name + ".json");
+  if (!response.ok) throw Error("Could not load the sample tournament");
+  return response.json();
+}
 const list = (x: any): any[] => Object.values(x || {});
 const duration = (s: number) =>
   s >= 3600
@@ -226,7 +234,9 @@ function Studio({ data, action }: any) {
     let dead = false;
     const t = setTimeout(
       () =>
-        api("preview", s)
+        (staticTour
+          ? sample("preview-" + data.scenarios.indexOf(s))
+          : api("preview", s))
           .then((b) => {
             if (!dead) map(b);
           })
@@ -265,7 +275,9 @@ function Studio({ data, action }: any) {
           ))}
         </select>
         <div className="buttons">
-          <button onClick={() => source(stringify(s))}>Edit YAML</button>
+          {!staticTour && (
+            <button onClick={() => source(stringify(s))}>Edit YAML</button>
+          )}
           <button onClick={() => saveFile(s, s.name)}>
             <FiDownload /> Export
           </button>
@@ -314,7 +326,7 @@ function Studio({ data, action }: any) {
         </section>
       )}
       <div className="split">
-        <section>
+        <section inert={staticTour}>
           <Head title="World settings" />
           <div className="fields">
             {field("name")}
@@ -411,14 +423,14 @@ function Studio({ data, action }: any) {
             <button
               className={k === slot ? "active" : ""}
               key={k}
-              draggable
+              draggable={!staticTour}
               onClick={() => pick(k)}
               onDragStart={(e) => e.dataTransfer.setData("text", k)}
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
                 let from = e.dataTransfer.getData("text");
-                if (!slots.includes(from)) return;
+                if (staticTour || !slots.includes(from)) return;
                 let v = { ...s.inventory };
                 [v[k], v[from]] = [v[from], v[k]];
                 edit("inventory", JSON.parse(JSON.stringify(v)));
@@ -431,7 +443,7 @@ function Studio({ data, action }: any) {
             </button>
           ))}
         </div>
-        <div className="fields">
+        <div className="fields" inert={staticTour}>
           <Field
             title={"Slot " + slot}
             list="items"
@@ -470,6 +482,7 @@ function Studio({ data, action }: any) {
           </label>
         </div>
         <button
+          disabled={staticTour}
           onClick={() => {
             const v = { ...s.inventory };
             delete v[slot];
@@ -498,7 +511,9 @@ function Watch({ cup, index, tour }: any) {
       timeout: any;
     async function more() {
       try {
-        let r = await api(url + "?offset=" + offset);
+        let r = staticTour
+          ? await sample("replay-" + index)
+          : await api(url + "?offset=" + offset);
         if (dead) return;
         if (r.frames.length) {
           add((a) => a.concat(r.frames));
@@ -718,7 +733,7 @@ export default function App() {
     }),
     [kits, toggle] = state<number[]>([0]);
   const refresh = () =>
-    api("state")
+    (staticTour ? sample("state") : api("state"))
       .then(load)
       .catch(() => load(null));
   useEffect(() => {
@@ -726,6 +741,17 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!data?.user || data.tour) return;
+    if (data.pollSeconds) {
+      const poll = () => {
+        if (!document.hidden) refresh();
+      };
+      const timer = setInterval(poll, data.pollSeconds * 1000);
+      document.addEventListener("visibilitychange", poll);
+      return () => {
+        clearInterval(timer);
+        document.removeEventListener("visibilitychange", poll);
+      };
+    }
     const ws = new WebSocket(
       (location.protocol === "https:" ? "wss://" : "ws://") +
         location.host +
@@ -739,7 +765,7 @@ export default function App() {
       ws.close();
       clearInterval(timer);
     };
-  }, [data?.user, data?.tour]);
+  }, [data?.user, data?.tour, data?.pollSeconds]);
   async function action(
     url: string,
     value: any,
@@ -761,6 +787,13 @@ export default function App() {
     </button>
   );
   if (data === undefined) return <Logo />;
+  if (!data && staticTour)
+    return (
+      <main>
+        <p>Could not load the sample tournament.</p>
+        <button onClick={refresh}>Try again</button>
+      </main>
+    );
   if (!data)
     return (
       <main className="login">
@@ -883,7 +916,8 @@ export default function App() {
         </nav>
         <button
           onClick={() => {
-            if (data.tour) load(null);
+            if (staticTour) window.location.reload();
+            else if (data.tour) load(null);
             else action("logout", {});
             go(0);
             select("");
@@ -892,7 +926,7 @@ export default function App() {
           }}
         >
           <FiLogOut />
-          {data.tour ? "Exit demo" : "Sign out"}
+          {staticTour ? "Restart demo" : data.tour ? "Exit demo" : "Sign out"}
         </button>
       </aside>
       <main>

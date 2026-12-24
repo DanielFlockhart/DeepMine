@@ -16,6 +16,34 @@ Open [localhost:8000](http://localhost:8000). Choose **Explore demo** for a samp
 
 The local console uses SQLite. The React and Three.js client can also run in Next.js development mode with `cd web && npm run dev` against the API on port 8000. The standalone production bundle is served directly by FastAPI. The WebSocket feed falls back to polling. API schemas are at `/docs`.
 
+### Firebase Hosting tour
+
+The [public dashboard](https://deepmine-67959.web.app) opens the synthetic tournament directly. It includes the preset maps and replays. This static deployment has no sign-in form and cannot read or write competition data. The bundled API and local console still support accounts.
+
+The Dashboard workflow builds the Docker image and runs the test suite on pull requests and pushes to `main`. On this repository, with both Cloud Run project variables unset, a successful push to `main` publishes the sample dashboard through Firebase Hosting. The publisher uses GitHub OIDC and a dedicated account whose only project permission is `firebasehosting.sites.update`. The export reads the bundled client and generated fixtures only. Firestore rules deny all direct client access.
+
+### Host the dashboard on Google Cloud
+
+Cloud Run serves the bundled dashboard and API from the same HTTPS URL. Firestore stores the competition state. The public demo remains available, and personal data requires sign-in. The hosted service starts with an empty database. Local accounts, recordings and the Minecraft worker stay on your machine.
+
+**First deployment**
+
+1. Use a dedicated, billing-enabled Google Cloud or Firebase project. The setup creates a Firestore Native database if the default database is missing. Keep direct client access denied. Never use Firebase test-mode rules with real accounts. The backend reads and writes through its service account. Set a budget alert before deploying. Google charges for usage above its free allowances.
+2. In [Cloud Shell](https://shell.cloud.google.com/), check out the reviewed `main` branch of `DanielFlockhart/DeepMine` and run the following from the repository root. The optional region defaults to London. Use the database region if a default database already exists.
+
+   ```sh
+   bash deploy/setup.sh YOUR_PROJECT_ID europe-west2
+   ```
+
+   The [setup script](deploy/setup.sh) enables APIs, grants permissions to separate runtime and deployment identities, creates a fresh bootstrap secret, builds and tests the image, then publishes a public Cloud Run service. It applies a [cleanup policy](deploy/cleanup.json) to the dedicated `deepmine` Artifact Registry repository. This keeps the two most recent dashboard images and expires older ones after a day.
+3. Open the printed URL. In [Secret Manager](https://console.cloud.google.com/security/secret-manager), view version 1 of `deepmine-admin`. Use it as the first sign-in code. Keep the secret in Google Cloud. The service reads this pinned version on startup. The code only creates the first administrator.
+4. Add the printed `GCP_PROJECT_ID`, `GCP_PROJECT_NUMBER` and `GCP_REGION` as [GitHub Actions repository variables](https://github.com/DanielFlockhart/DeepMine/settings/variables/actions). No service account key is required. The identity provider trusts the numeric repository and owner IDs for this repository and the Dashboard workflow on `main`. Forks must set up their own trust.
+5. Run [Dashboard](https://github.com/DanielFlockhart/DeepMine/actions/workflows/dashboard.yml) once on `main` and check the deployed URL in the workflow summary. Subsequent pushes to `main` deploy the tested Docker image after the API, bundle and Firestore emulator checks pass. Pull requests run checks only. To roll back, revert the offending commit on `main` or move traffic to a previous healthy revision in Cloud Run.
+
+**Limits**
+
+The service uses request-based billing with zero minimum instances and a maximum of one. This limits compute usage but does not cap the bill. Signed-in, visible tabs poll every 30 seconds. A cold start can delay the first request. Small competitions share a single compressed Firestore document capped at 1,000,000 bytes. Conflicting writes return HTTP 409 and must be retried after refreshing. Back up the database and migrate to a larger storage model before reaching the limit. For training and live matches use the private deployment below.
+
 ### Private deployment
 
 Use a dedicated Linux machine with Docker, Java 25 JDK, Python 3.13, uv and the NVIDIA Container Toolkit for GPU training. All jobs on one host share the same worker profile. Install the worker dependencies outside Docker.

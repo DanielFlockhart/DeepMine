@@ -5,5 +5,10 @@ __pycache__/
 node_modules/
 .next/
 .env
+gha-creds-*.json
+firebase-debug*.log
 *.tsbuildinfo
 web/public-build/
+.firebase/
+.pytest_cache/
+web/firebase-build/

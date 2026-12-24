@@ -1,0 +1,12 @@
+[
+  {
+    "name": "expire-dashboard-images",
+    "action": {"type": "Delete"},
+    "condition": {"tagState": "any", "olderThan": "86400s", "packageNamePrefixes": ["dashboard"]}
+  },
+  {
+    "name": "keep-two-recent-images",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {"packageNamePrefixes": ["dashboard"], "keepCount": 2}
+  }
+]

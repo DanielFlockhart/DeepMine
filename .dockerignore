@@ -2,7 +2,12 @@
 .local
 .venv
 .env
+gha-creds-*.json
+firebase-debug*.log
 **/node_modules
 **/__pycache__
 **/.next
 **/public-build
+.firebase/
+.pytest_cache/
+web/firebase-build/
