@@ -31,13 +31,19 @@ docker logout "${DM_AGENT_IMAGE%%/*}"
 jdk=$(docker create eclipse-temurin:25-jdk)
 docker cp "$jdk:/opt/java/openjdk" "$work/java"
 docker rm "$jdk"
+if [[ -n "$DM_SPECTATORS" ]]; then
+  metadata=http://metadata.google.internal/computeMetadata/v1/instance
+  DM_INSTANCE=$(curl -fsS -H 'Metadata-Flavor: Google' "$metadata/name")
+  zone=$(curl -fsS -H 'Metadata-Flavor: Google' "$metadata/zone")
+  export DM_INSTANCE DM_ZONE="${zone##*/}"
+fi
 gpu=()
 if [[ -n "$DM_GPU" ]]; then gpu=(--gpus all); fi
 docker run --rm --network host "${gpu[@]}" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$(command -v docker):/usr/local/bin/docker:ro" \
   -v "$work:$work" -e DM_DATA="$work/data" -e DM_GAME="$work/game" \
-  -e DM_FIRESTORE_PROJECT -e DM_BUCKET -e DM_CUP_ID -e DM_JOB_ID -e DM_AGENT_IMAGE -e DM_GPU \
+  -e DM_FIRESTORE_PROJECT -e DM_BUCKET -e DM_CUP_ID -e DM_JOB_ID -e DM_AGENT_IMAGE -e DM_GPU -e DM_INSTANCE -e DM_ZONE -e DM_SPECTATORS -e DM_JOIN_SECONDS=90 \
   "$DM_AGENT_IMAGE" sh -ec 'export PATH="/var/lib/deepmine/java/bin:$PATH"
     python bridge/setup.py --accept-eula
     exec python -m deepmine.worker'

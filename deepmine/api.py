@@ -158,6 +158,9 @@ def view(req):
         for c in raw.values():
             if c["phase"] != "Finished":
                 c.pop("secret", None)
+            if not is_admin:
+                c.get("cloud", {}).pop("viewers", None)
+                c.pop("tunnel", None)
             c["standings"] = standings(c)
             for owner, e in c["entries"].items():
                 if owner != name:
@@ -231,7 +234,9 @@ Command = Annotated[
 class Entry(Strict):
     name: Name
     version: Name
-    image: Annotated[str, StringConstraints(pattern=r"^([a-z0-9][a-z0-9./:_-]*@)?sha256:[0-9a-f]{64}$")]
+    image: Annotated[
+        str, StringConstraints(pattern=r"^([a-z0-9][a-z0-9./:_-]*@)?sha256:[0-9a-f]{64}$")
+    ]
     training: Command
     inference: Command
     protocol: str = Field("v1", pattern="^v1$")
@@ -326,6 +331,7 @@ class Launch(Strict):
     minutes: int = Field(ge=1, le=1440)
     accept_eula: StrictBool
     approve_cost: StrictBool
+    viewers: str = Field("", max_length=255)
 
 
 @app.post("/api/cups/{cid}/batch")
@@ -343,7 +349,8 @@ def launch(cid: str, data: Launch, _=Depends(admin)):
             raise HTTPException(409, "Resume on the original local worker")
         queue(c)
         try:
-            cloud.reserve(c, data.profile, data.minutes)
+            cloud.reserve(c, data.profile, data.minutes, data.viewers)
+            c.pop("tunnel", None)
             config = c["cloud"]
             cloud.specification(cid, config)
         except ValueError as exc:

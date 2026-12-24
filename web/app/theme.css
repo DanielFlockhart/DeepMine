@@ -270,6 +270,7 @@ section > .buttons {
 }
 label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
   color: #bfc8d2;
   text-transform: capitalize;
@@ -277,6 +278,8 @@ label {
 }
 label:has(input[type="checkbox"]) {
   display: flex;
+  flex-wrap: wrap;
+  text-transform: none;
 }
 input[type="range"],
 progress {
@@ -357,6 +360,7 @@ textarea {
 }
 form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   margin-top: 24px;
 }

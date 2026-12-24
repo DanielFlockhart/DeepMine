@@ -79,9 +79,10 @@ jobs:
           image="$registry/$PROJECT/deepmine/dashboard:$GITHUB_SHA"
           gcloud auth configure-docker "$registry" --quiet
           docker tag deepmine-dashboard "$image"
-          docker push "$image"
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$image")
-          [[ "$digest" == "$registry/$PROJECT/deepmine/dashboard@sha256:"* ]]
+          docker push "$image" 2>&1 | tee "$RUNNER_TEMP/deepmine-push.log"
+          sha=$(sed -nE 's/^.*: digest: (sha256:[0-9a-f]{64}) size: .*/\1/p' "$RUNNER_TEMP/deepmine-push.log")
+          [[ "$sha" =~ ^sha256:[0-9a-f]{64}$ ]]
+          digest="$registry/$PROJECT/deepmine/dashboard@$sha"
           gcloud run services update deepmine --image="$digest" --update-env-vars="DM_WORKER_IMAGE=$digest" --project="$PROJECT" --region="$REGION" --quiet
           url=$(gcloud run services describe deepmine --region="$REGION" --project="$PROJECT" --format='value(status.url)')
           curl -fsS --retry 3 "$url/api/tour" -o /dev/null

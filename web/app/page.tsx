@@ -818,6 +818,11 @@ function Batch({ cup, data, action }: any) {
       <p>
         Google Batch <code>{cup.cloud.job}</code> ({cup.cloud.profile},{" "}
         {cup.cloud.minutes} min)
+        {cup.tunnel && cup.phase !== "Finished" && (
+          <span style={{ display: "block" }}>
+            Operator tunnel <code>{cup.tunnel}</code>
+          </span>
+        )}
         {cup.phase !== "Finished" && (
           <button
             onClick={() =>
@@ -868,6 +873,10 @@ function Batch({ cup, data, action }: any) {
               {
                 profile,
                 minutes,
+                viewers: String(fields.get("viewers") || "").replaceAll(
+                  " ",
+                  "",
+                ),
                 accept_eula: fields.has("eula"),
                 approve_cost: fields.has("cost"),
               },
@@ -908,6 +917,19 @@ function Batch({ cup, data, action }: any) {
             />
           </label>
         </div>
+        <p>
+          <label>
+            Minecraft spectators (optional)
+            <input
+              name="viewers"
+              maxLength={255}
+              defaultValue={cup.cloud?.viewers || ""}
+              placeholder="Comma-separated account names"
+            />
+          </label>
+          Allow 90 seconds per duel for joining. Requires operator SSH access
+          through Google IAP. Leave blank for browser viewing only.
+        </p>
         <p>
           <label>
             <input type="checkbox" name="eula" required /> I accept the{" "}

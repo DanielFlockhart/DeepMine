@@ -403,6 +403,14 @@ def fight(c, index, game_type=Game, agent_type=Agent):
 def run(c):
     cid = c["id"]
     p = profile()
+    if c.get("cloud") and os.getenv("DM_SPECTATORS") and os.getenv("DM_INSTANCE"):
+        update(
+            cid,
+            tunnel=(
+                f"gcloud compute ssh {os.environ['DM_INSTANCE']} --zone={os.environ['DM_ZONE']} "
+                f"--project={store.FIRESTORE_PROJECT} --tunnel-through-iap -- -N -L 25565:127.0.0.1:25565"
+            ),
+        )
     if not (GAME / "eula.txt").is_file():
         raise RuntimeError("Minecraft EULA acceptance required before scheduling")
     if any("archive" in e for e in c["entries"].values()):

@@ -176,12 +176,15 @@ def test_cloud_launch_limits(console, monkeypatch):
     assert a.post(launch, json=dict(body, minutes=31)).status_code == 422
     assert a.post(launch, json=dict(body, accept_eula=False)).status_code == 400
     assert a.post(launch, json=dict(body, approve_cost=False)).status_code == 400
+    assert a.post(launch, json=dict(body, viewers="Red")).status_code == 422
+    body["viewers"] = "Spectator1"
     assert not sent
     assert a.post(launch, json=body).is_success
     assert a.post(launch, json=body).status_code == 409
     task = sent[0]["taskGroups"][0]["taskSpec"]
     assert task["maxRetryCount"] == 0 and task["maxRunDuration"] == "900s"
     assert task["environment"]["variables"]["DM_GPU"] == "0,1"
+    assert task["environment"]["variables"]["DM_SPECTATORS"] == "Spectator1"
     assert sent[0]["allocationPolicy"]["instances"][0]["policy"]["accelerators"][0]["count"] == "2"
     monkeypatch.setattr(cloud, "status", lambda config: "FAILED")
     assert a.post(launch + "/status").json() == "FAILED"

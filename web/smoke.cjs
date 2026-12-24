@@ -58,6 +58,27 @@ const { chromium } = require("playwright");
       );
     await click("Submit agent");
     await p.getByText("Agent submitted", { exact: false }).first().waitFor();
+    const starter = await p.request.get(
+      "http://127.0.0.1:8341/api/starter.zip",
+    );
+    if (!starter.ok()) throw Error("starter unavailable");
+    await p.getByLabel("Agent name").fill("SmokeZIP");
+    await p.getByLabel("Version", { exact: true }).fill("1.1");
+    await p
+      .getByLabel("Python ZIP")
+      .setInputFiles({
+        name: "test.zip",
+        mimeType: "application/zip",
+        buffer: await starter.body(),
+      });
+    await click("Replace with ZIP");
+    await p.getByText("Agent uploaded", { exact: false }).first().waitFor();
+    await p.getByText("Source SHA-256", { exact: false }).first().waitFor();
+    await p.setViewportSize({ width: 390, height: 844 });
+    if (
+      await p.evaluate(() => document.documentElement.scrollWidth > innerWidth)
+    )
+      throw Error("Upload mobile overflow");
     console.log("browser smoke passed");
   } finally {
     await b.close();

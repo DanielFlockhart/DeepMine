@@ -31,7 +31,7 @@ def region():
     return os.getenv("DM_BATCH_REGION", "europe-west2")
 
 
-def reserve(c, profile, minutes):
+def reserve(c, profile, minutes, viewers=""):
     if profile not in options() or not 1 <= minutes <= limit():
         raise ValueError("Cloud profile disabled or time limit exceeded")
     if c.get("cloud") and c["cloud"]["profile"] != profile:
@@ -41,9 +41,15 @@ def reserve(c, profile, minutes):
             image = entry["image"]
             if "@" not in image or image.split("/")[0] not in ("ghcr.io", "docker.io"):
                 raise ValueError("Batch requires a ZIP or public docker.io or ghcr.io image digest")
+    if viewers and any(
+        not re.fullmatch("[A-Za-z0-9_]{1,16}", name) or name.lower() in ("red", "blue")
+        for name in viewers.split(",")
+    ):
+        raise ValueError("Use comma-separated Minecraft names. Red and Blue are reserved.")
     job = f"dm-{c['id']}-{secrets.token_hex(4)}"
     c["cloud"] = dict(
         job=job,
+        viewers=viewers,
         profile=profile,
         minutes=minutes,
         started=time.time(),
@@ -70,6 +76,7 @@ def specification(cid, config):
         DM_BUCKET=os.environ["DM_BUCKET"],
         DM_CUP_ID=cid,
         DM_JOB_ID=config["job"],
+        DM_SPECTATORS=config.get("viewers", ""),
         DM_AGENT_IMAGE=image,
         DM_GPU=",".join(map(str, range(count))),
     )
