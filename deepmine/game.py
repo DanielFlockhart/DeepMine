@@ -163,9 +163,16 @@ class Game:
         self.stack = contextlib.ExitStack()
         try:
             path = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT)))
-            for directory in ["libraries", "versions"]:
+            for directory in ["libraries", "versions", ".fabric"]:
                 (GAME / directory).mkdir(exist_ok=True)
-            for name in ["mods", "libraries", "server.jar", "fabric-server-launch.jar", "versions"]:
+            for name in [
+                "mods",
+                "libraries",
+                "server.jar",
+                "fabric-server-launch.jar",
+                "versions",
+                ".fabric",
+            ]:
                 source = GAME / name
                 if source.exists():
                     try:
@@ -190,6 +197,7 @@ enable-query=false
 enable-command-block=false
 allow-flight=true
 level-type=minecraft:flat
+generator-settings={{"biome":"minecraft:plains","layers":[{{"block":"minecraft:bedrock","height":1}}]}}
 generate-structures=false
 level-seed={seed}
 max-tick-time=-1
@@ -203,6 +211,7 @@ spawn-protection=0
                 [
                     "java",
                     "-Xmx3G",
+                    "-Dfabric.installer.server.gameJar=server.jar",
                     "-Ddm.viewers=" + (os.environ["DM_SPECTATORS"] if spectators else ""),
                     "-Ddm.join=" + str(spectators["wait"] if spectators else 0),
                     f"-Ddm.port={sock.getsockname()[1]}",

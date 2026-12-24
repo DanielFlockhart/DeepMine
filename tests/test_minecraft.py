@@ -65,3 +65,61 @@ def test_real_practice_grpc(tmp_path, monkeypatch):
                 for _ in range(5):
                     last = rpc(action, timeout=30)
                 assert last["players"][0]["pos"][0] > first["players"][0]["pos"][0]
+
+
+def test_spectator_listener(monkeypatch):
+    """Query the real Java server during the join window, without an authenticated account."""
+    import json
+    import socket
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read_varint(stream):
+        value = 0
+        for i in range(5):
+            byte = stream.read(1)
+            if not byte:
+                raise EOFError("Server still starting")
+            n = byte[0]
+            value |= (n & 127) << (7 * i)
+            if n < 128:
+                return value
+        raise AssertionError("Bad status packet")
+
+    host = "127.0.0.1"
+    with socket.socket() as sock:
+        sock.bind((host, 0))
+        port = sock.getsockname()[1]
+    monkeypatch.setenv("DM_SPECTATORS", "TrustedViewer")
+    monkeypatch.setenv("DM_SPECTATOR_PORT", str(port))
+    monkeypatch.setenv("DM_JOIN_SECONDS", "5")
+    scenario = presets()[0]
+    with ThreadPoolExecutor(1) as pool:
+        job = pool.submit(Game, scenario, 14, Game.spectators())
+        try:
+            # Protocol 779. The listener can open before status requests are accepted.
+            handshake = b"\x00\x8b\x06\x09localhost" + port.to_bytes(2, "big") + b"\x01"
+            while not job.done():
+                try:
+                    with (
+                        socket.create_connection((host, port), timeout=2) as connection,
+                        connection.makefile("rb") as stream,
+                    ):
+                        connection.sendall(bytes([len(handshake)]) + handshake + b"\x01\x00")
+                        size = read_varint(stream)
+                        assert 0 < size < 1 << 20 and read_varint(stream) == 0
+                        info = json.loads(stream.read(read_varint(stream)))
+                        assert info["version"]["name"] == "26.4.1"
+                    break
+                except (ConnectionError, TimeoutError, EOFError):
+                    time.sleep(0.2)
+            else:
+                job.result()
+                pytest.fail("No status response before match start")
+            game = job.result(timeout=180)
+            assert len(game.frame["players"]) == 2
+            assert game.step([Action().checked(scenario)] * 2)["alive"] == [True, True]
+        finally:
+            job.result().close()
+    with socket.socket() as sock:
+        assert sock.connect_ex((host, port)) != 0

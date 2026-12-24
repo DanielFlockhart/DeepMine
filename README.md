@@ -59,7 +59,7 @@ Review the [Minecraft EULA](https://www.minecraft.net/en-us/eula). Only if you a
 DM_TEST_GAME=1 .venv/bin/python -m pytest tests/test_minecraft.py -q
 ```
 
-Without that flag the installer builds the mod but does not authorise hosting. The game tests start fresh servers and can take several minutes. Check Java, server startup, kit quantities, orientation, movement, attack damage, shields, projectiles, crystals, fall damage, totems and other intended mechanics before holding a contest. The automated game checks cover initial inventory, movement and a sword hit. See `.local/data/server.log` for the latest session. Practice servers use loopback and random ports. Keep all game and bridge ports private.
+Without that flag the installer builds the mod but does not authorise hosting. The game tests start fresh servers and can take several minutes. Check Java, server startup, kit quantities, orientation, movement, attack damage, shields, projectiles, crystals, fall damage, totems and other intended mechanics before holding a contest. The automated game checks cover initial inventory, movement, attributed sword damage, gRPC practice and the spectator status handshake. A successful status request still requires a separate signed-in player test for human viewing. See `.local/data/server.log` for the latest session. Practice servers use loopback and random ports. Keep all game and bridge ports private.
 
 Set the hardware limits in .env and restart the worker. Defaults are `DM_CORES=0-1`, `DM_RAM=4g`, `DM_OUTPUT_BYTES=8589934592` and CPU rehearsal mode. On Linux set `DM_GPU=0` to use one NVIDIA device for training. Reserve the host for DeepMine. Avoid concurrent GPU workloads. Run one of these commands from the repository root.
 
@@ -135,6 +135,15 @@ Provide a long-lived inference command. Read the frozen file at `/model`, initia
 - Actions default to neutral. Forward and strafe range from âˆ’1 to 1. Relative yaw and pitch are bounded to Â±90Â° per tick. Slot selects hotbar 0â€“8. Move swaps a storage index 0â€“35 with a hotbar index. Boolean controls are jump, sprint, sneak, attack, use, swap, drop and glide. Release a held control by omitting it. Attack and use are mutually exclusive.
 - Both bots receive the same pre-step world from their own perspective. The worker alternates inference order and pauses containers between responses. Synchronise GPU work before replying. Late or malformed responses count as misses. At the configured threshold or process failure the agent forfeits. New containers start each fight.
 - Elimination takes priority. When both survive, the greater attributed post-mitigation damage wins. Equal damage or simultaneous deaths draw. Win, draw and loss earn 1, 0.5 and 0. Both agents receive zero for a double forfeit. Score is the mean of per-style points percentages. Equal scores share a rank.
+
+### Full local rehearsal
+
+After installing Minecraft and accepting the EULA, run this on a dedicated Linux Docker host. It uses temporary accounts and a local test database. The two entrants upload the same starter ZIP, train independently against a real practice server and swap sides for the return fixture. The test checks model digests, metrics, damage, live frames, complete replay downloads and standings.
+
+```sh
+docker build -t deepmine-dashboard .
+DM_TEST_GAME=1 DM_TEST_RUNNER=deepmine-dashboard .venv/bin/python -m pytest -s -q tests/test_live_cup.py
+```
 
 ## Verification and limits
 

@@ -196,7 +196,9 @@ public final class Arena {
         if(!rules.get("mine").getAsBoolean() && p.pick(4.5,1,false).getType()==HitResult.Type.BLOCK)next[0]=false;
         if(!rules.get("place").getAsBoolean() && (p.getMainHandItem().getItem() instanceof BlockItem || p.getOffhandItem().getItem() instanceof BlockItem))next[1]=false;
         for(int j=0;j<3;j++)if(held[i][j]!=next[j]){
-            pack.start(kinds[j],next[j]?Action.continuous():null);
+            // Carpet continuous attack only mines blocks. Interval clicks also strike entities.
+            Action action = kinds[j]==ActionType.ATTACK ? Action.interval(1) : Action.continuous();
+            pack.start(kinds[j],next[j]?action:null);
             held[i][j]=next[j];
         }
     }
@@ -219,6 +221,10 @@ public final class Arena {
                 for(var cmd:setup.getAsJsonArray("commands"))
                     server.getCommands().performPrefixedCommand(server.createCommandSourceStack(level),cmd.getAsString());
                 for(var p:players){
+                    // Carpet players have no remote client to acknowledge the initial world load.
+                    new net.minecraft.network.protocol.game.ServerboundPlayerLoadedPacket().handle(p.connection);
+                    if(!p.connection.hasClientLoaded())
+                        throw new IllegalStateException("Simulated player failed to load");
                     p.setHealth(number("health"));p.getFoodData().setFoodLevel(number("hunger"));
                 }
                 ready=true;
