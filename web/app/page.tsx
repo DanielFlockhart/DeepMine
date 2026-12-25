@@ -21,7 +21,9 @@ import {
   FiCopy,
 } from "react-icons/fi";
 import { parse, stringify } from "yaml";
+import { Rating, RatingTrend, standings } from "./Elo";
 import { Guide, useGuide } from "./Guide";
+import { Inventory } from "./Inventory";
 import { World, skyline } from "./World";
 
 const tabs = [
@@ -68,14 +70,6 @@ const duration = (s: number) =>
     : s >= 60
       ? Math.floor(s / 60) + "m " + Math.floor(s % 60) + "s"
       : Math.floor(s) + "s";
-const slots = [
-  ...Array.from({ length: 36 }, (_, i) => String(i)),
-  "head",
-  "chest",
-  "legs",
-  "feet",
-  "offhand",
-];
 const label = (s: string) => s.replaceAll("_", " ");
 function saveFile(s: any, name: string) {
   let a = document.createElement("a");
@@ -152,10 +146,10 @@ function Head({ title, children }: any) {
 function Chip({ children }: any) {
   return <span className="chip">{children}</span>;
 }
-function Table({ rows, headers }: any) {
+function Table({ rows, headers, className }: any) {
   return (
     <div className="scroll">
-      <table>
+      <table className={className}>
         <thead>
           <tr>
             {headers.map((h: string) => (
@@ -167,7 +161,9 @@ function Table({ rows, headers }: any) {
           {rows.map((row: any, i: number) => (
             <tr key={i}>
               {row.map((v: any, j: number) => (
-                <td key={j}>{v}</td>
+                <td key={j} data-label={className && headers[j]}>
+                  {v}
+                </td>
               ))}
             </tr>
           ))}
@@ -178,26 +174,59 @@ function Table({ rows, headers }: any) {
   );
 }
 function Rankings({ cup, full = false }: any) {
-  const scores = cup.standings;
+  const scores = standings(cup);
   return (
-    <section>
+    <section className="standings">
       <Head title="Standings">
-        <Chip>{scores.length} entrants</Chip>
+        <Chip>
+          {scores.length} {scores.length === 1 ? "entrant" : "entrants"}
+        </Chip>
       </Head>
       <Table
-        headers={["Rank", "Agent", "W / D / L", "Damage", "Score"]}
-        rows={scores.map((r: any) => [
-          "#" + (scores.findIndex((a: any) => a.score === r.score) + 1),
-          <b>
+        className="leaderboard"
+        headers={[
+          "Rank",
+          "Agent",
+          "Elo",
+          ...(full ? ["Trend"] : []),
+          "W / D / L",
+          "Score",
+          "Damage",
+        ]}
+        rows={scores.map((r) => [
+          r.rank ? "#" + r.rank : <span title="Unranked">—</span>,
+          <b className="ranked-agent">
             {cup.entries[r.name].name} <small>{r.name}</small>
           </b>,
+          <Rating row={r} />,
+          ...(full ? [<RatingTrend history={r.eloHistory} />] : []),
           [r.wins, r.draws, r.losses].join(" / "),
+          r.score.toFixed(1) + "%",
           r.damage.toFixed(1),
-          <strong>{r.score.toFixed(1)}%</strong>,
         ])}
       />
+      {scores.length > 0 && !scores[0].rank && (
+        <p>Agents enter the rankings after their first rated duel.</p>
+      )}
+      {full && (
+        <details>
+          <summary>How Elo works</summary>
+          <p>
+            Each agent starts at 1,500 in this competition. Beat an equally
+            rated opponent to gain 16 points. Beating a stronger opponent earns
+            more. A draw moves unequal ratings closer together. Each duel counts
+            separately, including forfeits, unless both agents forfeit. Equal
+            displayed ratings share a rank.
+          </p>
+          <p>
+            The signed number shows the last rated duel’s change. The trend
+            covers up to 12 duels. Score averages the points percentages across
+            styles and has no effect on rank.
+          </p>
+        </details>
+      )}
       {full &&
-        ["styles", "against"].map((k) => (
+        (["styles", "against"] as const).map((k) => (
           <React.Fragment key={k}>
             <h3>{k === "styles" ? "Style breakdown" : "Head to head"}</h3>
             <Table
@@ -206,7 +235,7 @@ function Rankings({ cup, full = false }: any) {
                 k === "styles" ? "Style" : "Opponent",
                 "Points earned",
               ]}
-              rows={scores.flatMap((r: any) =>
+              rows={scores.flatMap((r) =>
                 Object.keys(r[k]).map((n) => [
                   r.name,
                   n,
@@ -222,6 +251,7 @@ function Rankings({ cup, full = false }: any) {
 
 function Studio({ data, action }: any) {
   const [s, set] = state<any>(data.scenarios[0]),
+    [template, setTemplate] = state(0),
     [slot, pick] = state("0"),
     [catalog, items] = state<string[]>([]),
     [yaml, source] = state(""),
@@ -259,7 +289,19 @@ function Studio({ data, action }: any) {
       clearTimeout(t);
     };
   }, [s]);
-  const it = s.inventory[slot] || { id: "", count: 1, enchantments: {} };
+  const it = { id: "", count: 1, enchantments: {}, ...s.inventory[slot] };
+  const stacks = list(s.inventory).filter((i) => i.id);
+  const totems = stacks.reduce(
+    (total, stack) =>
+      total + (stack.id === "totem_of_undying" ? (stack.count ?? 1) : 0),
+    0,
+  );
+  const loadScenario = (scenario: any, index: number) => {
+    set(scenario);
+    setTemplate(index);
+    pick("0");
+    source("");
+  };
   const item = (patch: any) =>
     edit("inventory", { ...s.inventory, [slot]: { ...it, ...patch } });
   const field = (k: string, title = k) => (
@@ -276,9 +318,16 @@ function Studio({ data, action }: any) {
       <div className="between">
         <select
           aria-label="Template"
-          defaultValue="0"
-          onChange={(e) => set(data.scenarios[+e.target.value])}
+          value={template}
+          onChange={(e) =>
+            loadScenario(data.scenarios[+e.target.value], +e.target.value)
+          }
         >
+          {template === -1 && (
+            <option value={-1} disabled>
+              Imported YAML
+            </option>
+          )}
           {data.scenarios.map((v: any, i: number) => (
             <option value={i} key={i}>
               {v.name}
@@ -316,16 +365,26 @@ function Studio({ data, action }: any) {
             />
           </label>
           <textarea
+            aria-label="Scenario YAML"
             value={yaml}
             onChange={(e) => source(e.target.value || " ")}
           />
           <button
             onClick={async () => {
               try {
-                let parsed = parse(yaml);
-                await api("preview", parsed);
-                set({ ...data.scenarios[0], ...parsed });
-                source("");
+                const parsed = parse(yaml);
+                const result = await api("preview?normalize=true", parsed);
+                // Older consoles return the terrain alone.
+                const imported = Array.isArray(result)
+                  ? { ...data.scenarios[0], ...parsed }
+                  : result;
+                const encoded = JSON.stringify(imported);
+                loadScenario(
+                  imported,
+                  data.scenarios.findIndex(
+                    (scene: any) => JSON.stringify(scene) === encoded,
+                  ),
+                );
               } catch (e) {
                 alert(e);
               }
@@ -344,7 +403,7 @@ function Studio({ data, action }: any) {
             <label>
               Effects (JSON)
               <input
-                key={s.name}
+                key={JSON.stringify(s.effects)}
                 defaultValue={JSON.stringify(s.effects)}
                 onBlur={(e) => {
                   try {
@@ -413,9 +472,13 @@ function Studio({ data, action }: any) {
             {blocks.length ? (
               <World
                 blocks={blocks}
+                cave={s.terrain === "caves"}
+                arenaSize={s.size}
                 players={[-1, 1].map((v) => ({
-                  pos: [(v * s.distance) / 2, 101, 0],
-                  yaw: -v * 90,
+                  pos: [v * Math.floor(s.distance / 2) + 0.5, 101, 0.5],
+                  yaw: v * 90,
+                  main: s.inventory[0],
+                  offhand: s.inventory.offhand,
                 }))}
               />
             ) : (
@@ -425,83 +488,105 @@ function Studio({ data, action }: any) {
           <p>Drag to orbit. Scroll to zoom.</p>
         </section>
       </div>
-      <section>
+      <section className="loadout">
         <Head title="Loadout">
-          <Chip>{Object.keys(s.inventory).length} slots filled</Chip>
+          <div className="buttons">
+            {totems > 0 && (
+              <Chip>
+                {totems} {totems === 1 ? "totem" : "totems"}
+              </Chip>
+            )}
+            <Chip>{stacks.length} / 41 slots filled</Chip>
+          </div>
         </Head>
-        <div className="inventory">
-          {slots.map((k) => (
+        <Inventory
+          stacks={s.inventory}
+          selected={slot}
+          select={pick}
+          change={staticTour ? undefined : (next) => edit("inventory", next)}
+        >
+          <div className="fields" inert={staticTour}>
+            <Field
+              title="Item ID"
+              list="items"
+              value={it.id}
+              set={(id: string) => item({ id })}
+            />
+            <datalist id="items">
+              {catalog.map((x) => (
+                <option key={x}>{x}</option>
+              ))}
+            </datalist>
+            <Field
+              title="Count"
+              type="number"
+              min={1}
+              max={99}
+              value={it.count}
+              set={(count: number) => item({ count })}
+            />
+            <Field
+              title="Potion"
+              value={it.potion || ""}
+              set={(x: string) => item({ potion: x || null })}
+            />
+            <label>
+              Enchantments (JSON)
+              <textarea
+                rows={2}
+                spellCheck={false}
+                key={slot + JSON.stringify(it.enchantments)}
+                defaultValue={JSON.stringify(it.enchantments).replaceAll(
+                  ",",
+                  ", ",
+                )}
+                onBlur={(e) => {
+                  if (e.target.value === e.target.defaultValue) return;
+                  try {
+                    const values = JSON.parse(e.target.value);
+                    if (
+                      !values ||
+                      typeof values !== "object" ||
+                      Array.isArray(values) ||
+                      !Object.entries(values).every(
+                        ([id, level]) =>
+                          /^[a-z0-9_]{1,80}$/.test(id) &&
+                          typeof level === "number" &&
+                          Number.isInteger(level) &&
+                          level >= 1 &&
+                          level <= 255,
+                      )
+                    )
+                      throw Error();
+                    item({ enchantments: values });
+                  } catch {
+                    e.target.value = e.target.defaultValue;
+                    alert(
+                      'Enter enchantments as a JSON object, for example {"sharpness":5}.',
+                    );
+                  }
+                }}
+              />
+            </label>
+          </div>
+          {!staticTour && (
             <button
-              className={k === slot ? "active" : ""}
-              key={k}
-              draggable={!staticTour}
-              onClick={() => pick(k)}
-              onDragStart={(e) => e.dataTransfer.setData("text", k)}
-              onDragOver={(e) => e.preventDefault()}
-              onDrop={(e) => {
-                e.preventDefault();
-                let from = e.dataTransfer.getData("text");
-                if (staticTour || !slots.includes(from)) return;
-                let v = { ...s.inventory };
-                [v[k], v[from]] = [v[from], v[k]];
-                edit("inventory", JSON.parse(JSON.stringify(v)));
-                pick(k);
+              disabled={!s.inventory[slot]}
+              onClick={() => {
+                const v = { ...s.inventory };
+                delete v[slot];
+                edit("inventory", v);
               }}
             >
-              <small>{k}</small>
-              {label(s.inventory[k]?.id || "—")}{" "}
-              {s.inventory[k]?.count > 1 ? " ×" + s.inventory[k].count : ""}
+              Clear slot
             </button>
-          ))}
-        </div>
-        <div className="fields" inert={staticTour}>
-          <Field
-            title={"Slot " + slot}
-            list="items"
-            value={it.id}
-            set={(id: string) => item({ id })}
-          />
-          <datalist id="items">
-            {catalog.map((x) => (
-              <option key={x}>{x}</option>
-            ))}
-          </datalist>
-          <Field
-            title="Count"
-            type="number"
-            value={it.count}
-            set={(count: number) => item({ count })}
-          />
-          <Field
-            title="Potion"
-            value={it.potion || ""}
-            set={(x: string) => item({ potion: x || null })}
-          />
-          <label>
-            Enchantments (JSON)
-            <input
-              key={slot + s.name}
-              defaultValue={JSON.stringify(it.enchantments)}
-              onBlur={(e) => {
-                try {
-                  item({ enchantments: JSON.parse(e.target.value) });
-                } catch {
-                  alert("Invalid JSON");
-                }
-              }}
-            />
-          </label>
-        </div>
-        <button
-          disabled={staticTour}
-          onClick={() => {
-            const v = { ...s.inventory };
-            delete v[slot];
-            edit("inventory", v);
-          }}
-        >
-          Clear slot
-        </button>
+          )}
+          <p>
+            {staticTour
+              ? "Select a slot to inspect its contents."
+              : "Select a slot to edit it. Drag items to move or swap them."}
+          </p>
+        </Inventory>
       </section>
     </>
   );
@@ -605,6 +690,8 @@ function Watch({ cup, index, tour }: any) {
           <div className="map big">
             <World
               blocks={blocks}
+              cave={cup.scenarios[f.style].terrain === "caves"}
+              arenaSize={cup.scenarios[f.style].size}
               players={frame.players}
               entities={frame.entities}
               follow={follow}
@@ -1179,7 +1266,9 @@ export default function App() {
                   i + 1,
                   k,
                   f.sides.join(" vs "),
-                  f.sides[f.winner] || "Draw",
+                  f.forfeit?.length === 2
+                    ? "No winner"
+                    : f.sides[f.winner] || "Draw",
                   f.reason,
                   <button onClick={() => replay(i)}>
                     <FiPlay /> Watch
@@ -1436,7 +1525,11 @@ export default function App() {
                             : "Resume"}
                         </button>
                       )}
-                    <button onClick={() => saveFile(c, c.name)}>
+                    <button
+                      onClick={() =>
+                        saveFile({ ...c, standings: standings(c) }, c.name)
+                      }
+                    >
                       Export manifest
                     </button>
                   </div>

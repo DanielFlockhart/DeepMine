@@ -8,6 +8,7 @@ firebase-debug*.log
 **/__pycache__
 **/.next
 **/public-build
+web/public/inventory.json
 .firebase/
 .pytest_cache/
 web/firebase-build/

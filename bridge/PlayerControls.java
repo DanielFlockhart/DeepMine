@@ -5,6 +5,10 @@ import carpet.helpers.EntityPlayerActionPack;
 import carpet.helpers.EntityPlayerActionPack.Action;
 import carpet.helpers.EntityPlayerActionPack.ActionType;
 import com.google.gson.JsonObject;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.effect.MobEffects;
@@ -73,11 +77,17 @@ final class PlayerControls {
             p.tryToStartFallFlying();
         boolean attack = a.get("attack").getAsBoolean();
         boolean use = a.get("use").getAsBoolean();
-        if (!Arena.rules.get("mine").getAsBoolean()
-            && p.pick(4.5, 1, false).getType() == HitResult.Type.BLOCK) attack = false;
+        // Carpet's normal click targets a block or one entity. Java sends a separate
+        // jab for piercing weapons, even in empty air, so the server can apply Lunge.
+        boolean jab = attack && p.getMainHandItem().has(DataComponents.PIERCING_WEAPON);
+        boolean click = attack && !jab && (Arena.rules.get("mine").getAsBoolean()
+            || p.pick(4.5, 1, false).getType() != HitResult.Type.BLOCK);
         if (!Arena.rules.get("place").getAsBoolean()
             && (p.getMainHandItem().getItem() instanceof BlockItem
                 || p.getOffhandItem().getItem() instanceof BlockItem)) use = false;
-        buttons(pack, attack, use, jump);
+        buttons(pack, click, use, jump);
+        if (jab && !p.isUsingItem() && !p.cannotAttackWithItem(p.getMainHandItem(), 0))
+            new ServerboundPlayerActionPacket(ServerboundPlayerActionPacket.Action.STAB,
+                BlockPos.ZERO, Direction.DOWN).handle(p.connection);
     }
 }

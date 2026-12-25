@@ -92,7 +92,7 @@ def test_points():
 
 
 def test_presets():
-    assert len(presets()) == 17
+    assert len(presets()) == 23
     for s in presets():
         assert terrain(s, 123) == terrain(s, 123)
         assert any("item replace" in cmd for cmd in commands(s))

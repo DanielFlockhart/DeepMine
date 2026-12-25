@@ -15,7 +15,13 @@ case "${1:-local}" in
             uv venv --allow-existing --python 3.13 .local/console
             uv pip install --python .local/console/bin/python -r requirements-console.txt
         fi
-        (cd web; if [[ ! -x node_modules/.bin/esbuild ]]; then npm ci; fi; npm run bundle)
+        (
+            cd web
+            if [[ ! -x node_modules/.bin/esbuild || package-lock.json -nt node_modules/.package-lock.json ]]; then
+                npm ci
+            fi
+            npm run bundle
+        )
         DM_STATIC=web/public-build exec .local/console/bin/uvicorn deepmine.api:app --port 8000
         ;;
     compose) docker compose up --build -d ;;

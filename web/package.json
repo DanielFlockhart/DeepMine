@@ -1,28 +1,31 @@
 {
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build --webpack",
+    "dev": "node build-inventory.mjs public && next dev",
+    "build": "node build-inventory.mjs public && next build --webpack",
     "start": "next start",
-    "bundle": "esbuild standalone.tsx --bundle --jsx=automatic --minify --outdir=public-build && cp index.html public-build/"
+    "bundle": "esbuild standalone.tsx --bundle --jsx=automatic --minify --outdir=public-build && node build-inventory.mjs public-build"
   },
   "dependencies": {
+    "mc-assets": "0.2.98",
+    "minecraft-textures": "26.4.0",
     "next": "16",
     "react": "19",
     "react-dom": "19",
-    "three": "0.180.0",
+    "react-icons": "5.7.0",
     "recharts": "3",
-    "yaml": "^2.8.3",
-    "react-icons": "5.7.0"
+    "three": "0.180.0",
+    "yaml": "^2.8.3"
   },
   "devDependencies": {
-    "typescript": "5",
-    "@types/react": "19",
     "@types/node": "22",
+    "@types/react": "19",
+    "@types/react-dom": "19",
     "@types/three": "latest",
-    "prettier": "3",
-    "playwright": "latest",
     "esbuild": "0.28.2",
-    "@types/react-dom": "19"
+    "playwright": "latest",
+    "pngjs": "7.0.0",
+    "prettier": "3",
+    "typescript": "5"
   }
 }

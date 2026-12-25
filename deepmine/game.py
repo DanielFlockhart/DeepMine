@@ -70,7 +70,9 @@ def terrain(s, seed):
                         blocks.append([x, y + 5, z, y + 5, "oak_leaves"])
             if y < 0 and k == "water":
                 blocks.append([x, y + 1, z, 0, "water"])
-            blocks.append([x, y - 3, z, y - 1, "stone"])
+            # Keep raised towers connected to the arena floor, even above jump height.
+            bottom = -3 if k == "towers" else y - 3
+            blocks.append([x, bottom, z, y - 1, "stone"])
             blocks.append([x, y, z, y, block])
     return blocks
 

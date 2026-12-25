@@ -9,6 +9,7 @@ gha-creds-*.json
 firebase-debug*.log
 *.tsbuildinfo
 web/public-build/
+web/public/inventory.json
 .firebase/
 .pytest_cache/
 web/firebase-build/

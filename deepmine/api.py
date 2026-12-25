@@ -10,7 +10,15 @@ import zipfile
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, WebSocket
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import Field, StrictBool, StringConstraints
 from starlette.concurrency import run_in_threadpool
@@ -210,6 +218,8 @@ async def events(ws: WebSocket):
                 await ws.send_json(data)
             last = data
             await asyncio.sleep(1)
+    except WebSocketDisconnect:
+        return
     except Exception:
         await ws.close()
 
@@ -502,9 +512,12 @@ def preview_match(index: int):
 
 
 @app.post("/api/preview")
-def preview_map(s: Scenario):
+def preview_map(s: Scenario, normalize: bool = False):
     from .game import terrain
 
+    if normalize:
+        # YAML imports can omit fields. Use the same defaults as a saved scenario.
+        return s.model_dump()
     return terrain(s.model_dump(), 314)
 
 

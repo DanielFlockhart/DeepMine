@@ -1,7 +1,8 @@
 "use client";
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import * as T from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { equipArm } from "./worldEquipment";
 const colors: Record<string, number> = {
   grass_block: 0x76bc60,
   oak_log: 0x845739,
@@ -16,18 +17,34 @@ const colors: Record<string, number> = {
   lava: 0xff7722,
 };
 export function World({
-  blocks,
+  blocks: terrain,
   players = [],
   entities = [],
   follow = -1,
   hero = false,
+  cave = false,
+  arenaSize,
 }: {
   blocks: any[];
   players?: any[];
   entities?: any[];
   follow?: number;
   hero?: boolean;
+  cave?: boolean;
+  arenaSize?: number;
 }) {
+  const [showRoof, setShowRoof] = useState(false);
+  // The cave generator emits a stone roof from y=7 to 9. Replays can split
+  // each column into single blocks. Only cut it away in the viewer.
+  const blocks = useMemo(
+    () =>
+      cave && !showRoof
+        ? terrain.filter(
+            ([, y, , top, id]) => id !== "stone" || y < 7 || top > 9,
+          )
+        : terrain,
+    [terrain, cave, showRoof],
+  );
   const ref = useRef<HTMLDivElement>(null),
     current = useRef({ players, entities, follow, blocks });
   current.current = { players, entities, follow, blocks };
@@ -51,10 +68,12 @@ export function World({
     sun.position.set(-25, 40, 14);
     scene.add(sun, new T.HemisphereLight(0xeeffff, 0x675077, 1.7));
     const box = new T.BoxGeometry();
-    const size = blocks.reduce(
-      (r, b) => Math.max(r, Math.abs(b[0]), Math.abs(b[2])),
-      12,
-    );
+    const size = arenaSize
+      ? Math.max(12, arenaSize / 2)
+      : blocks.reduce(
+          (r, b) => Math.max(r, Math.abs(b[0]), Math.abs(b[2])),
+          12,
+        );
     function createTerrain(blocks: any[]) {
       let terrain = new T.InstancedMesh(
         box,
@@ -85,12 +104,9 @@ export function World({
       for (const [x, y, z, w, h, d, c] of [
         [0, 1.52, 0, 0.65, 0.65, 0.65, color],
         [0, 0.85, 0, 0.6, 0.68, 0.36, color],
-        [-0.45, 0.93, 0, 0.24, 0.76, 0.34, color],
-        [0.45, 0.93, 0, 0.24, 0.76, 0.34, color],
         [-0.17, 0.28, 0, 0.28, 0.56, 0.3, 0x1f2850],
         [0.17, 0.28, 0, 0.28, 0.56, 0.3, 0x1f2850],
         [0, 1.56, 0.33, 0.53, 0.14, 0.03, 0x142534],
-        [0.45, 1, 0.54, 0.12, 0.14, 0.93, 0xeeeeff],
       ]) {
         const m = new T.Mesh(box, new T.MeshStandardMaterial({ color: c }));
         m.scale.set(w, h, d);
@@ -98,7 +114,11 @@ export function World({
         g.add(m);
       }
       scene.add(g);
-      return g;
+      return {
+        g,
+        right: equipArm(g, box, color, false),
+        left: equipArm(g, box, color, true),
+      };
     });
     const points = new T.InstancedMesh(
       box,
@@ -108,8 +128,10 @@ export function World({
     points.frustumCulled = false;
     scene.add(points);
     const resize = new ResizeObserver(() => {
+      if (!el.clientWidth || !el.clientHeight) return;
       r.setSize(el.clientWidth, el.clientHeight);
       camera.aspect = el.clientWidth / el.clientHeight;
+      if (!hero) camera.zoom = Math.min(1, camera.aspect / 1.1);
       camera.updateProjectionMatrix();
     });
     resize.observe(el);
@@ -129,9 +151,11 @@ export function World({
         terrain = createTerrain(blocks);
         displayed = blocks;
       }
-      fighters.forEach((g, i) => {
+      fighters.forEach(({ g, right, left }, i) => {
         const p = players[i];
         g.visible = !!p;
+        right(p?.main);
+        left(p?.offhand);
         if (p) {
           const [x, y, z] = p.pos;
           g.position.set(x, y - 100, z);
@@ -161,6 +185,10 @@ export function World({
       cancelAnimationFrame(id);
       resize.disconnect();
       controls.dispose();
+      fighters.forEach(({ right, left }) => {
+        right();
+        left();
+      });
       scene.traverse((o: any) => {
         o.geometry?.dispose();
         o.material?.dispose();
@@ -169,8 +197,21 @@ export function World({
       r.dispose();
       r.domElement.remove();
     };
-  }, [!!blocks.length, hero]);
-  return <div className="world" ref={ref} />;
+  }, [!!blocks.length, hero, arenaSize]);
+  return (
+    <>
+      <div className="world" ref={ref} />
+      {cave && (
+        <button
+          type="button"
+          className="cave-roof"
+          onClick={() => setShowRoof(!showRoof)}
+        >
+          {showRoof ? "Hide cave roof" : "Show cave roof"}
+        </button>
+      )}
+    </>
+  );
 }
 export function skyline() {
   let a: any[] = [];

@@ -6,6 +6,10 @@ from .game import terrain
 from .rules import presets, standings
 
 
+def bow(scenarios):
+    return next(s for s in scenarios if s["name"] == "Bow")
+
+
 def state():
     scenarios = presets()
     entries = {
@@ -44,7 +48,7 @@ def state():
         phase="Finished",
         entries=entries,
         fixtures=fixtures,
-        scenarios=[scenarios[9]],
+        scenarios=[bow(scenarios)],
         deadline=50,
         seeds=3,
         seconds=3600,
@@ -56,6 +60,7 @@ def state():
 
 
 def replay(index):
+    scenario = bow(presets())
     frames = []
     for t in range(201):
         players = []
@@ -65,14 +70,14 @@ def replay(index):
                     pos=[sign * (8 - 4 * math.sin(t / 45)), 101, sign * math.sin(t / 28) * 5],
                     yaw=-90 * sign,
                     health=20 - (12 if i == state_winner(index) else 20) * (t // 40) / 5,
-                    main=dict(id="bow"),
+                    main=scenario["inventory"]["0"],
                 )
             )
         frame = dict(
             tick=t, players=players, damage=[20 - p["health"] for p in players[::-1]], entities=[]
         )
         if not t:
-            frame["blocks"] = terrain(presets()[9], index // 2)
+            frame["blocks"] = terrain(scenario, index // 2)
         frames.append(frame)
     return dict(frames=frames, offset=201)
 

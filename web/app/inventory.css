@@ -1,0 +1,239 @@
+.loadout {
+  container-type: inline-size;
+}
+.loadout-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 528px) minmax(270px, 1fr);
+  gap: clamp(24px, 4cqw, 56px);
+  align-items: center;
+  margin-top: 20px;
+}
+.slot-editor {
+  min-width: 0;
+}
+.slot-editor h3 {
+  margin: 4px 0 0;
+  font-size: 22px;
+  overflow-wrap: anywhere;
+}
+.slot-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 12px 0 0;
+  list-style: none;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #d6ccff;
+}
+.slot-details li {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #2a283f;
+  overflow-wrap: anywhere;
+}
+.slot-editor .fields {
+  grid-template-columns: minmax(84px, 1fr) minmax(0, 2fr);
+}
+.slot-editor textarea {
+  field-sizing: content;
+  height: auto;
+  min-height: 43px;
+  max-height: 155px;
+  resize: vertical;
+  padding: 10px 14px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.slot-editor label:first-child,
+.slot-editor label:last-child {
+  grid-column: 1 / -1;
+}
+.slot-editor button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.slot-editor p {
+  font-size: 13px;
+  margin-bottom: 0;
+}
+@container (width < 710px) {
+  .loadout-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.inventory-wrap {
+  width: min(100%, 528px);
+  justify-self: center;
+  container-type: inline-size;
+}
+/* One em is one Java GUI pixel. The top-left 176 × 166 region of the
+   256 × 256 texture is the panel, including the non-storage crafting grid. */
+.inventory {
+  position: relative;
+  aspect-ratio: 176 / 166;
+  font-size: calc(100cqw / 176);
+  line-height: 1;
+  background: no-repeat 0 0 / 256em 256em;
+  image-rendering: pixelated;
+  user-select: none;
+  isolation: isolate;
+}
+.mc-book,
+.mc-crafting,
+.mc-count {
+  position: absolute;
+}
+.mc-book {
+  top: 61em;
+  left: 104em;
+  width: 20em;
+}
+.mc-crafting {
+  left: 97em;
+  top: 6em;
+  color: #404040;
+}
+.inventory button {
+  display: block;
+  position: absolute;
+  width: 18em;
+  height: 18em;
+  padding: 1em;
+  background: transparent;
+  font: inherit;
+  border: 0;
+  border-radius: 0;
+  color: white;
+  outline: none;
+  touch-action: manipulation;
+}
+.inventory button[draggable="true"] {
+  cursor: grab;
+}
+.inventory button > * {
+  pointer-events: none;
+}
+.inventory button:hover,
+.inventory button:focus-visible {
+  z-index: 2;
+  color: white;
+  background: transparent;
+}
+.inventory button:is(:hover, :focus-visible, .drop-target)::before,
+.inventory button:is(:hover, :focus-visible, .drop-target)::after {
+  content: "";
+  position: absolute;
+  inset: 1em;
+  background: #ffffff60;
+  pointer-events: none;
+}
+.inventory button:is(:hover, :focus-visible, .drop-target)::after {
+  background: #ffffff20;
+}
+.inventory button[aria-pressed="true"],
+.inventory button:focus-visible,
+.inventory button.drop-target {
+  box-shadow: inset 0 0 0 1em white;
+}
+.inventory button:focus-visible {
+  outline: 1em solid black;
+}
+.inventory[data-ready="false"] button {
+  background: #303946;
+  border: 1px solid #151b24;
+}
+.mc-loading {
+  position: absolute;
+  top: 25%;
+  left: 25%;
+  font:
+    14px system-ui,
+    sans-serif;
+}
+.mc-icon,
+.mc-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.mc-icon {
+  position: relative;
+  mask-size: cover;
+}
+.mc-icon.enchanted::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--mc-glint);
+  opacity: 0.65;
+  mix-blend-mode: screen;
+  background-size: 300% 300%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mc-icon.enchanted::after {
+    animation: enchantment 4s linear infinite;
+  }
+}
+@keyframes enchantment {
+  to {
+    background-position: 100% 100%;
+  }
+}
+.mc-missing {
+  font: bold 9em/1 monospace;
+  text-shadow: 0.1em 0.1em #222;
+}
+.mc-text {
+  display: flex;
+  gap: 1em;
+  flex-wrap: wrap;
+}
+.mc-text > span {
+  display: block;
+  height: 8em;
+  background: currentColor;
+  mask: var(--mc-font) no-repeat 0 0 / 128em 128em;
+}
+.mc-count {
+  right: 1em;
+  bottom: 0;
+  filter: drop-shadow(1em 1em #3f3f3f);
+}
+.mc-tooltip {
+  position: absolute;
+  left: 50%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2em;
+  width: max-content;
+  max-width: 100cqw;
+  max-height: 65cqw;
+  overflow: hidden;
+  padding: 4em;
+  background: #100010f0;
+  box-shadow:
+    inset 0 0 0 1em #100010,
+    inset 0 0 0 2em #451293;
+  color: #aaa;
+  font-size: clamp(1.5px, 0.77em, 2px);
+}
+.mc-tooltip > span:first-child {
+  color: white;
+}
+.mc-tooltip > span.mc-rare {
+  color: #5ff;
+}
+.mc-tooltip .mc-text {
+  filter: drop-shadow(1em 1em #333);
+}
+.mc-player {
+  position: absolute;
+  left: 26em;
+  top: 8em;
+  width: 49em;
+  height: 70em;
+  overflow: hidden;
+  pointer-events: none;
+}

@@ -1190,9 +1190,17 @@ function Results() {
         </ol>
         <p>
           A win earns <b>1 point</b>, a draw <b>0.5</b> and a loss <b>0</b>.
-          Rankings average the points percentages for each style equally. A 75%
-          Sword score and a 50% Bow score give 62.5% overall. Tied scores share
-          a rank.
+          Your score averages the points percentages for each style equally. A
+          75% Sword score and a 50% Bow score give 62.5% overall.
+        </p>
+        <p>
+          <b>Elo determines rank.</b> Each agent starts at 1,500 per competition
+          and enters the rankings after its first rated duel. A win against an
+          equally rated opponent transfers 16 points. An upset transfers more. A
+          draw brings unequal ratings closer together. Each mirrored duel counts
+          separately. A single forfeit counts as a loss and a double forfeit
+          leaves Elo unchanged. Agents with the same displayed rating share a
+          rank.
         </p>
         <p>
           Watch live in <b>Arena</b>. In <b>Replays</b>, find a round, scrub the

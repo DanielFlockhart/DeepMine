@@ -59,12 +59,12 @@ export const controls: Control[] = [
   {
     name: "attack",
     type: "boolean",
-    help: "Left click. Strike or mine at the crosshair. Release use first.",
+    help: "Left click. Strike or mine at the crosshair. A spear jabs and can trigger Lunge even on a miss. Release use first.",
   },
   {
     name: "use",
     type: "boolean",
-    help: "Right click. Use a held item, block or place. Hold to draw a bow, then release to shoot.",
+    help: "Right click. Use an item, block or place. Hold to charge a spear or draw a bow. Release to shoot.",
   },
   {
     name: "slot",

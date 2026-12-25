@@ -15,7 +15,7 @@ def export(target):
     target.mkdir(parents=True, exist_ok=True)
     if any(target.iterdir()):
         raise RuntimeError("Use an empty Firebase output directory")
-    for name in ("standalone.js", "standalone.css"):
+    for name in ("standalone.js", "standalone.css", "inventory.json"):
         shutil.copyfile(source / name, target / name)
     html = (source / "index.html").read_text(encoding="utf-8")
     if "<html " not in html:

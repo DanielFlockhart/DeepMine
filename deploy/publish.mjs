@@ -9,16 +9,17 @@ const base = "https://firebasehosting.googleapis.com/v1beta1/";
 const config = JSON.parse(readFileSync("firebase.json")).hosting;
 const files = {};
 const blobs = new Map();
+const assets = ["index.html", "standalone.js", "standalone.css", "inventory.json"];
 for (const name of readdirSync(config.public)) {
-  if (!/^(index\.html|standalone\.(js|css))$/.test(name))
+  if (!assets.includes(name))
     throw Error("Unexpected file in public directory: " + name);
   const bytes = gzipSync(readFileSync(config.public + "/" + name), { level: 9 });
   const hash = createHash("sha256").update(bytes).digest("hex");
   blobs.set(hash, bytes);
   files["/" + name] = hash;
 }
-for (const path of ["/index.html", "/standalone.js", "/standalone.css"])
-  if (!files[path]) throw Error("Missing " + path);
+for (const name of assets)
+  if (!files["/" + name]) throw Error("Missing /" + name);
 
 async function request(url, data, method = "POST") {
   const binary = Buffer.isBuffer(data);

@@ -4,11 +4,13 @@ import hashlib
 import json
 import random
 import secrets
-from collections import defaultdict
+from collections import defaultdict, deque
 from itertools import combinations
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from .kits import KITS
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=55)]
 ID = Annotated[str, StringConstraints(pattern=r"^[a-z0-9_]{1,80}$")]
@@ -68,62 +70,12 @@ class Scenario(Strict):
 
 
 SLOTS = [str(i) for i in range(36)] + ["head", "chest", "legs", "feet", "offhand"]
-KITS = {
-    "Sword": "diamond_sword golden_apple:3",
-    "Axe & shield": "diamond_axe diamond_sword crossbow arrow:16 /shield",
-    "UHC": "diamond_sword bow golden_apple:6 water_bucket lava_bucket cobblestone:64 arrow:32 /shield",
-    "Netherite pot": "netherite_sword ender_pearl:16 golden_carrot:32 potion@strong_strength splash_potion@strong_healing*18 /totem_of_undying",
-    "Diamond pot": "diamond_sword ender_pearl:16 golden_carrot:32 potion@strong_swiftness splash_potion@strong_healing*18",
-    "Crystal": "netherite_sword obsidian:64 end_crystal:64 ender_pearl:16 golden_apple:32 netherite_pickaxe totem_of_undying*8 /totem_of_undying",
-    "Anchor": "netherite_sword respawn_anchor:32 glowstone:64 ender_pearl:16 golden_apple:16 totem_of_undying*6 /totem_of_undying",
-    "Mace": "mace wind_charge:64 ender_pearl:16 diamond_sword water_bucket /shield",
-    "SMP": "netherite_sword netherite_axe ender_pearl:16 golden_apple:16 water_bucket cobweb:16 bow arrow:32 /shield",
-    "Bow": "bow arrow:64 golden_apple:4",
-    "Crossbow": "crossbow crossbow arrow:64 iron_sword",
-    "Trident": "trident trident trident diamond_sword",
-    "Pearl": "diamond_sword ender_pearl:16 golden_apple:8",
-    "Buckets": "iron_sword lava_bucket water_bucket bucket cobblestone:64",
-    "Build": "diamond_sword diamond_pickaxe oak_planks:64 stone:64 water_bucket ladder:32",
-    "Elytra": "mace firework_rocket:64 wind_charge:64 bow arrow:64",
-    "Spear": "diamond_spear diamond_sword golden_apple:4 /shield",
-}
+_PRESETS = tuple(Scenario.model_validate(kit) for kit in KITS)
 
 
 def presets():
-    result = []
-    for i, (name, kit) in enumerate(KITS.items()):
-        armor = "netherite" if name in ["Crystal", "Anchor", "Netherite pot", "SMP"] else "diamond"
-        items = {
-            s: dict(id=armor + "_" + p)
-            for s, p in zip(SLOTS[36:], ["helmet", "chestplate", "leggings", "boots"])
-        }
-        if name == "Elytra":
-            items["chest"] = dict(id="elytra")
-        n = 0
-        for token in kit.split():
-            value, _, times = token.partition("*")
-            value, _, count = value.partition(":")
-            value, _, pot = value.partition("@")
-            for _ in range(int(times or 1)):
-                items["offhand" if value.startswith("/") else str(n)] = dict(
-                    id=value.lstrip("/"), count=int(count or 1), potion=pot or None
-                )
-                n += 1
-        terrain = {
-            "Mace": "towers",
-            "Bow": "ruins",
-            "Trident": "water",
-            "Build": "bridges",
-            "Elytra": "islands",
-            "SMP": "forest",
-            "Crystal": "canyon",
-        }.get(name, "plains")
-        result.append(
-            Scenario(
-                name=name, inventory=items, terrain=terrain, cover=0 if terrain == "plains" else 10
-            ).model_dump()
-        )
-    return result
+    # Live connections poll every second. Validate once, then give each caller fresh data.
+    return [scenario.model_dump() for scenario in _PRESETS]
 
 
 class Cup(Strict):
@@ -169,10 +121,17 @@ def outcome(alive, damage, forfeit=()):
     return (None if damage[0] == damage[1] else int(damage[1] > damage[0])), "Damage"
 
 
+ELO_START = 1500
+ELO_K = 32
+
+
 def standings(c):
+    """Replay completed duels in the locked fixture order, including mirrored games."""
     stats = {
         a: dict(
             name=a,
+            elo=ELO_START,
+            eloHistory=deque([ELO_START], maxlen=13),  # Last 12 changes and their starting point.
             wins=0,
             losses=0,
             draws=0,
@@ -185,15 +144,22 @@ def standings(c):
     for f in c.get("fixtures", []):
         if "winner" not in f:
             continue
+        # Both agents lose a double forfeit. There is no rating transfer.
+        if len(f.get("forfeit", [])) == 2:
+            points = (0, 0)
+        else:
+            result = 0.5 if f["winner"] is None else 1 - f["winner"]
+            points = (result, 1 - result)
+            left, right = (stats[name] for name in f["sides"])
+            expected = 1 / (1 + 10 ** ((right["elo"] - left["elo"]) / 400))
+            delta = ELO_K * (result - expected)
+            left["elo"] += delta
+            right["elo"] -= delta
+            for player in (left, right):
+                player["eloHistory"].append(round(player["elo"]))
         for i, a in enumerate(f["sides"]):
             s = stats[a]
-            p = (
-                0
-                if i in f.get("forfeit", [])
-                else 0.5
-                if f["winner"] is None
-                else int(i == f["winner"])
-            )
+            p = points[i]
             s[{0: "losses", 0.5: "draws", 1: "wins"}[p]] += 1
             s["damage"] += f["damage"][i]
             s["styles"][c["scenarios"][f["style"]]["name"]].append(p)
@@ -202,4 +168,15 @@ def standings(c):
         for key in ["styles", "against"]:
             s[key] = {k: 100 * sum(v) / len(v) for k, v in s[key].items()}
         s["score"] = sum(s["styles"].values()) / max(1, len(s["styles"]))
-    return sorted(stats.values(), key=lambda s: -s["score"])
+        s["eloHistory"] = list(s["eloHistory"])
+        s["elo"] = s["eloHistory"][-1]
+    # Only displayed ratings determine ties. Unplayed agents sit below the ladder.
+    rows = sorted(stats.values(), key=lambda s: (len(s["eloHistory"]) == 1, -s["elo"], s["name"]))
+    for i, row in enumerate(rows):
+        if len(row["eloHistory"]) == 1:
+            row["rank"] = None
+        elif i and row["elo"] == rows[i - 1]["elo"]:
+            row["rank"] = rows[i - 1]["rank"]
+        else:
+            row["rank"] = i + 1
+    return rows

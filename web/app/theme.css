@@ -1,3 +1,5 @@
+@import "./inventory.css";
+
 * {
   box-sizing: border-box;
 }
@@ -265,6 +267,103 @@ td small {
   margin-left: 12px;
   text-transform: none;
 }
+.standings {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.ranked-agent {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  min-width: 90px;
+  max-width: 220px;
+}
+.ranked-agent small {
+  display: block;
+  margin: 1px 0 0;
+  letter-spacing: 0.3px;
+  font-size: 12px;
+}
+.elo {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: #a7b2bf;
+  font-size: 13px;
+}
+.elo strong {
+  font-size: 18px;
+  color: #f2f5f7;
+}
+.elo-trend {
+  display: block;
+}
+.standings .gain {
+  color: #adf787;
+}
+.standings .loss {
+  color: #ff9797;
+}
+.standings summary {
+  color: #b9c7d7;
+}
+.standings details p {
+  max-width: 76ch;
+}
+@container (width < 660px) {
+  .leaderboard,
+  .leaderboard thead,
+  .leaderboard tbody {
+    display: block;
+  }
+  .leaderboard tr {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) 78px minmax(0, 0.9fr);
+    gap: 10px 6px;
+    align-items: center;
+    padding: 14px 0;
+    border-bottom: 1px solid #29303b;
+  }
+  .leaderboard tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .leaderboard :is(td, th) {
+    padding: 0;
+    border: none;
+  }
+  .leaderboard th,
+  .leaderboard td::before {
+    font-size: 10px;
+    letter-spacing: 0.6px;
+  }
+  .leaderboard .ranked-agent {
+    min-width: 0;
+  }
+  .elo-trend {
+    max-width: 100%;
+  }
+  .elo {
+    gap: 5px;
+  }
+  .elo strong {
+    font-size: 16px;
+  }
+  .leaderboard th:nth-last-child(-n + 3) {
+    display: none;
+  }
+  .leaderboard td:nth-last-child(3) {
+    grid-column: 2;
+  }
+  .leaderboard td:nth-last-child(-n + 3) {
+    font-size: 12px;
+  }
+  .leaderboard td:nth-last-child(-n + 3)::before {
+    content: attr(data-label);
+    display: block;
+    color: #92a1b0;
+    text-transform: uppercase;
+  }
+}
 section > .buttons {
   margin: 16px 0;
 }
@@ -310,19 +409,12 @@ textarea {
 .map.big {
   height: 50vh;
 }
-.inventory {
-  display: grid;
-  grid-template-columns: repeat(9, minmax(0, 1fr));
-  gap: 5px;
-  margin-top: 16px;
-}
-.inventory button {
-  display: grid;
-  justify-content: start;
-  text-align: left;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-  padding: 8px;
+.cave-roof {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  padding: 7px 11px;
+  font-size: 13px;
 }
 .banner,
 .note {
@@ -398,9 +490,6 @@ details {
   .split {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-  }
-  .inventory {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
   .hero .art {
     left: 18%;
